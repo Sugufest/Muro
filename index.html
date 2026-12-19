@@ -15,7 +15,7 @@
     --accent: #38bdf8;
   }
 
-  * { box-sizing: border-box; user-select: none; }
+- { box-sizing: border-box; user-select: none; }
   html, body {
     margin: 0; padding: 0; width: 100%; height: 100%;
     overflow: hidden; background: var(--bg); color: var(--text);
@@ -1095,6 +1095,7 @@ if (bc) {
   bc.onmessage = (e) => {
     const d = e.data;
     if (!d || d.room !== state.room || d.id === state.player.id) return;
+    if (d.type === 'bye') { if (state.partner && state.partner.id === d.id) state.partner = null; return; }
     if (d.type === 'death') { respawnBoth(`💀 ${d.name} murió... ¡Ambos reaparecen en el patio!`); return; }
     if (d.type === 'bounty_sync') { state.bounty = Math.max(state.bounty, d.bounty || 0); updateHUD(); return; }
     if (d.type === 'buster_sync') { state.busterCall = !!d.active; showToast(d.active ? '💣 ¡Buster Call sincronizado!' : '💣 Buster Call detenido'); return; }
@@ -1110,6 +1111,9 @@ if (bc) {
     state.partnerLastSeen = performance.now();
   };
 }
+window.addEventListener('beforeunload', () => {
+  if (bc && state.mode !== 'title') bc.postMessage({ room:state.room, type:'bye', id:state.player.id });
+});
 
 function getFruitTheme(fruitName) {
   const f = fruitName !== undefined ? fruitName : (state.player.equip.fruit ? state.player.equip.fruit.name : '');
@@ -2400,7 +2404,6 @@ function update(dt, now) {
   }
   if (shake>0) shake=Math.max(0,shake-dt*24);
   if (state.portalCooldown>0) state.portalCooldown=Math.max(0,state.portalCooldown-dt);
-  if (state.partner && now-state.partnerLastSeen>3500) state.partner=null;
 
   if (state.busterCall && (state.mode==='world' || state.mode==='interior')) {
     state.busterTimer -= dt;
