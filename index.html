@@ -15,7 +15,7 @@
     --accent: #38bdf8;
   }
 
-- { box-sizing: border-box; user-select: none; }
+  * { box-sizing: border-box; user-select: none; }
   html, body {
     margin: 0; padding: 0; width: 100%; height: 100%;
     overflow: hidden; background: var(--bg); color: var(--text);
@@ -867,11 +867,12 @@ function isPartnerOnline() {
   return !!(state.partner && (performance.now() - state.partnerLastSeen) < 12000);
 }
 
+// Cooperativo: basta con que 1 jugador complete misiones y GYM de la isla
 function isCoopIslandComplete(scId) {
   const myDone = !!state.gymCleared[scId] && isLocalQuestComplete(scId);
   const p = state.partnerProgress;
   const partnerDone = !!(p && p.gymCleared && p.gymCleared[scId] && p.questDone && p.questDone[scId]);
-  return myDone && partnerDone;
+  return myDone || partnerDone;
 }
 
 function broadcastCoopProgress() {
@@ -1075,7 +1076,7 @@ function toggleLogbook() {
       <div>🗿 <b>Poneglyphs descifrados:</b> ${pgCount} / 3</div>
       <div>🧭 <b>Eternal Pose:</b> ${state.eternalPoseUnlocked ? 'DESBLOQUEADO (rumbo a Laugh Tale)' : 'Bloqueado (alcanza ฿ 100,000,000)'}</div>
       <div>⚔️ <b>Enemigos derrotados:</b> ${mobsTotal} • <b>Mini-Jefes:</b> ${state.miniBossesDefeated} • <b>GYM superados:</b> ${gymsTotal} / 7</div>
-      <div>🤝 <b>Barco Cooperativo:</b> ${isCoopIslandComplete(state.scenario) ? 'LISTO (ambos completaron)' : 'Pendiente (ambos deben completar)'}</div>
+      <div>🤝 <b>Barco Cooperativo:</b> ${isCoopIslandComplete(state.scenario) ? 'LISTO (1 jugador completó)' : 'Pendiente de completar'}</div>
       <div>🪞 <b>Reliquias del Espejo:</b> ${state.mirrorPieceCollected ? '7/7 (One Piece revelado)' : state.relicPieces + '/7'}</div>
       <div style="margin-top:8px;color:#7dd3fc;">Controles extra: <b>G</b> Gear/Haki • <b>C</b> Dash • <b>T</b> Tienda • <b>B</b> Bitácora • <b>Ctrl+Shift+S</b> Staff (Adrián)</div>
     `;
@@ -1165,7 +1166,7 @@ function staffMeteorShower() {
 }
 function staffUnlockAllVillages() { if (!isAdrianStaff()) return; state.unlockedScenario = 6; state.relicPieces = 6; saveGameProgress(); updateHUD(); showToast('🛡️ 7/7 aldeas desbloqueadas'); }
 function staffGiveAllLoot() { if (!isAdrianStaff()) return; LOOT_POOL.forEach(it => { if (!state.player.inv.some(x => x.id === it.id)) state.player.inv.push({ ...it }); }); saveGameProgress(); updateHUD(); showToast('🛡️ Todo el equipo y accesorios añadidos'); }
-function staffEnableDock() { if (!isAdrianStaff()) return; state.gymCleared[state.scenario] = true; state.npcTalked[state.scenario] = true; state.questItemsFound[state.scenario] = true; state.questDelivered[state.scenario] = true; state.marinesDefeated[state.scenario] = Math.max(2, state.marinesDefeated[state.scenario]||0); broadcastCoopProgress(); saveGameProgress(); updateHUD(); showToast('🛡️ Barco / Chorro activado para tu lado (falta compañero si no está listo)'); }
+function staffEnableDock() { if (!isAdrianStaff()) return; state.gymCleared[state.scenario] = true; state.npcTalked[state.scenario] = true; state.questItemsFound[state.scenario] = true; state.questDelivered[state.scenario] = true; state.marinesDefeated[state.scenario] = Math.max(2, state.marinesDefeated[state.scenario]||0); broadcastCoopProgress(); saveGameProgress(); updateHUD(); showToast('🛡️ Barco / Chorro activado para ambos'); }
 function staffHeal() { if (!isAdrianStaff()) return; getStats(); state.player.hp = state.player.maxHp; updateHUD(); showToast('💚 HP restaurado al 100%'); }
 function staffLevelUp() { if (!isAdrianStaff()) return; state.player.lv += 5; getStats(); state.player.hp = state.player.maxHp; saveGameProgress(); updateHUD(); showToast(`⬆️ Subiste a Nv.${state.player.lv}`); }
 function staffReturnRoom() { if (!isAdrianStaff()) return; document.getElementById('staffModal').classList.add('hidden'); buildStarterRoom(state.player.id); canvas.focus(); }
@@ -1239,11 +1240,26 @@ function handleIncomingNetMessage(d) {
     state.partnerProgress.gymCleared[d.scenario] = !!d.gymCleared;
     state.partnerProgress.questDone[d.scenario] = !!d.questDone;
     state.partnerProgress.lastSync = performance.now();
+    if (d.gymCleared && d.questDone) {
+      state.unlockedScenario = Math.max(state.unlockedScenario, Number(d.scenario || 0) + 1);
+    }
     if (isCoopIslandComplete(d.scenario) && !state.coopBonusClaimed[d.scenario]) {
       state.coopBonusClaimed[d.scenario] = true;
       addBounty(35000000 * (d.scenario + 1), '🤝 ¡Bono Cooperativo de Tripulación!');
     }
     updateHUD();
+    return;
+  }
+  if (d.type === 'coop_advance') {
+    const targetSc = Math.min(6, Number(d.scenario ?? 0));
+    state.unlockedScenario = Math.max(state.unlockedScenario, targetSc);
+    if (state.mode === 'world' && state.scenario < targetSc) {
+      state.scenario = targetSc;
+      saveGameProgress();
+      buildContinuousWorld(state.scenario);
+      showToast(`⚓ ¡${d.name || 'Tu compañero'} zarpó a ${SCENARIOS[state.scenario].name}!`);
+      updateHUD();
+    }
     return;
   }
   if (d.type === 'action') {
@@ -1368,8 +1384,9 @@ const netBridge = {
         if (Array.isArray(data.events)) {
           data.events.forEach(ev => {
             if (ev.createdAt > this.lastChatAt) this.lastChatAt = ev.createdAt;
-            if (!ev || ev.id === state.player.id) return;
-            handleIncomingNetMessage({ ...ev, _mid: ev.id });
+            const senderId = ev.idPlayer || ev.id;
+            if (!ev || senderId === state.player.id) return;
+            handleIncomingNetMessage({ ...ev, id: senderId, _mid: ev.id });
           });
         }
       })
@@ -1562,11 +1579,10 @@ function drawDockAndAscent(dock) {
 
   if (!coopReady) {
     ctx.font = 'bold 13px "VT323", monospace'; ctx.textAlign = 'center';
-    ctx.fillStyle = 'rgba(15,23,42,0.92)'; ctx.fillRect(sx - 125, sy - 38, 250, 26);
-    ctx.strokeStyle = '#f87171'; ctx.lineWidth = 2; ctx.strokeRect(sx - 125, sy - 38, 250, 26);
+    ctx.fillStyle = 'rgba(15,23,42,0.92)'; ctx.fillRect(sx - 120, sy - 38, 240, 26);
+    ctx.strokeStyle = '#f87171'; ctx.lineWidth = 2; ctx.strokeRect(sx - 120, sy - 38, 240, 26);
     ctx.fillStyle = '#fecaca';
-    const pStatus = isPartnerOnline() ? 'Compañero: pendiente' : 'Compañero: sin conexión';
-    ctx.fillText(`Barco coop bloqueado (${pStatus})`, sx, sy - 20);
+    ctx.fillText('Completa misiones y GYM para zarpar', sx, sy - 20);
     ctx.restore();
     return;
   }
@@ -2459,15 +2475,15 @@ function updateHUD() {
   else if (state.mode === 'interior') {
     const isSecret = state.currentInteriorType && state.currentInteriorType.endsWith('_secret');
     document.getElementById('hudZone').textContent = isSecret ? 'Habitación Secreta' : (state.currentInteriorType==='gym' ? `GYM - ${sc.boss}` : `Cuarto (Piso ${state.floor})`);
-    document.getElementById('hudObj').textContent = isSecret ? '¡Encontraste una sala secreta!' : (state.currentInteriorType==='gym' ? (state.gymCleared[state.scenario] ? (state.scenario===6 && !state.mirrorPieceCollected ? '¡Abre el cofre dorado [F]!' : '¡Sal del GYM y reúne con tu compañero!') : `Derrota a ${sc.boss}`) : 'Explora cofres o escaleras [F]');
+    document.getElementById('hudObj').textContent = isSecret ? '¡Encontraste una sala secreta!' : (state.currentInteriorType==='gym' ? (state.gymCleared[state.scenario] ? (state.scenario===6 && !state.mirrorPieceCollected ? '¡Abre el cofre dorado [F]!' : '¡Sal del GYM y zarpa al Este!') : `Derrota a ${sc.boss}`) : 'Explora cofres o escaleras [F]');
   } else if (state.mode === 'beach') { document.getElementById('hudZone').textContent = 'Paseo Colón • SuguFest'; document.getElementById('hudObj').textContent = '¡Habla con los NPCs y disfruta la feria!'; }
   else {
     const tx = Math.floor(state.player.x / TILE);
     document.getElementById('hudZone').textContent = `${sc.name} • ${tx < 25 ? 'OESTE' : (tx > 49 ? 'ESTE' : 'CENTRO')}`;
     const coopOk = isCoopIslandComplete(state.scenario);
     document.getElementById('hudObj').textContent = coopOk
-      ? (state.scenario===5 ? '¡Chorro coop listo al Este [F]!' : (state.scenario===6 && state.mirrorPieceCollected ? '¡Portal superior listo [F]!' : '¡Barco coop listo al Este [F]!'))
-      : (state.gymCleared[state.scenario] ? 'Esperando que tu compañero complete su isla' : (canEnterGym() ? '¡GYM listo! Ve al Este' : `${sc.questLabel} • Enemigos (${mDef}/2)`));
+      ? (state.scenario===5 ? '¡Chorro listo al Este [F]!' : (state.scenario===6 && state.mirrorPieceCollected ? '¡Portal superior listo [F]!' : '¡Barco listo al Este [F]!'))
+      : (canEnterGym() ? '¡GYM listo! Ve al Este' : `${sc.questLabel} • Enemigos (${mDef}/2)`);
   }
 }
 
@@ -2543,9 +2559,9 @@ function applyDamageToTargets(x, y, range, dmg, col) {
         state.relicPieces = Math.min(6, state.relicPieces+1);
         state.unlockedScenario = Math.max(state.unlockedScenario, state.scenario+1);
         saveGameProgress();
-        const coopTxt = isCoopIslandComplete(state.scenario)
-          ? (state.scenario===5 ? '¡Ambos listos! Sal del GYM y sube por el chorro al Castillo en el Cielo.' : '¡Ambos listos! El barco cooperativo ya te espera al Este.')
-          : 'Tu parte está lista. Espera a que tu compañero complete su isla para que aparezca el barco.';
+        const coopTxt = state.scenario===5
+          ? '¡Isla completada! Sal del GYM y sube por el chorro al Castillo en el Cielo.'
+          : '¡Isla completada! El barco cooperativo ya te espera al Este.';
         showDialogue([{ s:sc.boss, t:sc.defeatBoss }, { s:'Tripulación', t:coopTxt }]);
       } else {
         state.mirrorChestSpawned = true; saveGameProgress();
@@ -2610,12 +2626,13 @@ function boardShipIfNear() {
   if (state.mode !== 'world' || !state.dock) return false;
   if (Math.hypot(state.dock.x + 120 - state.player.x, state.dock.y - state.player.y) < 120) {
     if (!isCoopIslandComplete(state.scenario)) {
-      showToast('⚓ ¡Falta que ambos jugadores completen las misiones y el GYM de esta isla!');
+      showToast('⚓ Completa las misiones y el GYM de esta isla para zarpar.');
       return true;
     }
     if (state.scenario < 6) {
       state.scenario += 1; state.unlockedScenario = Math.max(state.unlockedScenario, state.scenario);
       saveGameProgress();
+      netBridge.send({ room:state.room, type:'coop_advance', id:state.player.id, name:state.player.name, scenario:state.scenario });
       buildContinuousWorld(state.scenario); beep(880, 0.18);
       showToast(state.scenario===6 ? '🌊 ¡El chorro los elevó al Castillo en el Cielo!' : `¡Zarparon juntos a ${SCENARIOS[state.scenario].name}!`);
       updateHUD();
@@ -2878,34 +2895,47 @@ function drawTile(t,x,y){
   else if(t===12){ctx.fillStyle='#fef3c7';ctx.fillRect(px,py,TILE,TILE); ctx.fillStyle='#38bdf8';ctx.fillRect(px+2,py+2,TILE-4,22);}
   else if(t===13){ctx.fillStyle=th.layout==='sky_castle'?'#f8fafc':'#334155';ctx.fillRect(px,py,TILE,TILE); if(th.layout==='sky_castle'){ctx.fillStyle='#facc15';ctx.fillRect(px,py,TILE,5);}}
   else if(t===14){ctx.fillStyle=state.mode==='beach'?'#f3d58d':'#c89b6e';ctx.fillRect(px,py,TILE,TILE); if(state.mode==='beach'){ctx.fillStyle='#e5c173';ctx.fillRect(px+14,py+22,3,5);} else {ctx.fillStyle='#a87c52';ctx.fillRect(px,py,TILE,2);}}
-  else if(t===15){ctx.fillStyle='#c89b6e';ctx.fillRect(px,py,TILE,TILE); ctx.fillStyle='#78350f';ctx.fillRect(px+4,py+6,40,34); ctx.fillStyle='#f8fafc';ctx.fillRect(px+8,py+10,32,16); ctx.fillStyle='#38bdf8';ctx.fillRect(px+10,py+29,28,7);}
-  else if(t===16){ctx.fillStyle='#c89b6e';ctx.fillRect(px,py,TILE,TILE); ctx.fillStyle='#92400e';ctx.fillRect(px+6,py+10,36,24); ctx.fillStyle='#334155';ctx.fillRect(px+14,py+4,20,14); ctx.fillStyle='#60a5fa';ctx.fillRect(px+16,py+6,16,9);}
-  else if(t===18){ctx.fillStyle='#334155';ctx.fillRect(px,py,TILE,TILE); ctx.fillStyle='#38bdf8';ctx.fillRect(px+6,py+10,36,34); ctx.strokeStyle='#f8fafc';ctx.lineWidth=3;ctx.strokeRect(px+6,py+10,36,34); ctx.fillStyle='rgba(255,255,255,0.35)';ctx.fillRect(px+12,py+16,12,22);}
-  else if(t===19){ctx.fillStyle='#c89b6e';ctx.fillRect(px,py,TILE,TILE); ctx.fillStyle='#475569';ctx.fillRect(px+12,py+14,24,26); ctx.fillStyle='#f8d030';ctx.fillRect(px+16,py+20,16,14);}
-  else if(t===20){ctx.fillStyle='#c89b6e';ctx.fillRect(px,py,TILE,TILE); ctx.fillStyle='#16a34a';ctx.fillRect(px+12,py+14,24,24); ctx.fillStyle='#92400e';ctx.fillRect(px+16,py+28,16,12);}
+  else if(t===15){ctx.fillStyle='#c89b6e';ctx.fillRect(px,py,TILE,TILE); ctx.fillStyle='#78350f';ctx.fillRect(px+4,py+6,40,34); ctx.fillStyle='#f8fafc';ctx.fillRect(px+8,py+10,32,16); ctx.fillStyle='#38bdf8';ctx.fillRect(px+16,py+14,16,8);}
+  else if(t===16){ctx.fillStyle='#c89b6e';ctx.fillRect(px,py,TILE,TILE); ctx.fillStyle='#b45309';ctx.fillRect(px+2,py+10,44,30); ctx.fillStyle='#1e293b';ctx.fillRect(px+10,py+4,28,18); ctx.fillStyle='#38bdf8';ctx.fillRect(px+13,py+7,22,12);}
+  else if(t===18){ctx.fillStyle='#334155';ctx.fillRect(px,py,TILE,TILE); ctx.fillStyle='#bae6fd';ctx.fillRect(px+4,py+12,40,34); ctx.fillStyle='#e0f2fe';ctx.fillRect(px+8,py+16,32,26); ctx.strokeStyle='#f8fafc';ctx.lineWidth=2;ctx.strokeRect(px+4,py+12,40,34);}
+  else if(t===19){ctx.fillStyle='#c89b6e';ctx.fillRect(px,py,TILE,TILE); ctx.fillStyle='#0284c7';ctx.fillRect(px+2,py+4,44,40); ctx.fillStyle='#e0f2fe';ctx.fillRect(px+6,py+8,36,12); ctx.fillStyle='#f8fafc';ctx.fillRect(px+6,py+22,36,18);}
+  else if(t===20){ctx.fillStyle='#c89b6e';ctx.fillRect(px,py,TILE,TILE); ctx.fillStyle='#451a03';ctx.fillRect(px+8,py+8,32,32); ctx.fillStyle='#16a34a';ctx.beginPath();ctx.arc(px+24,py+20,16,0,Math.PI*2);ctx.fill();}
 }
 
 function drawDecorProp(p) {
-  ctx.save();
-  if (p.kind === 'rug') { ctx.fillStyle='#991b1b'; ctx.fillRect(p.x-p.w/2, p.y-p.h/2, p.w, p.h); ctx.strokeStyle='#facc15'; ctx.lineWidth=4; ctx.strokeRect(p.x-p.w/2+7, p.y-p.h/2+7, p.w-14, p.h-14); ctx.strokeStyle='#fde047'; ctx.setLineDash([5,5]); ctx.strokeRect(p.x-p.w/2+15, p.y-p.h/2+15, p.w-30, p.h-30); ctx.setLineDash([]); }
-  else if (p.kind === 'painting') { ctx.fillStyle='#78350f'; ctx.fillRect(p.x-22, p.y-10, 44, 26); ctx.fillStyle=p.col||'#38bdf8'; ctx.fillRect(p.x-18, p.y-6, 36, 18); }
-  else if (p.kind === 'bed_detail') { ctx.fillStyle='#e2e8f0'; ctx.fillRect(p.x-14, p.y-14, 28, 10); }
-  else if (p.kind === 'desk_detail') { ctx.fillStyle='#1e293b'; ctx.fillRect(p.x-12, p.y-6, 24, 14); ctx.fillStyle='#38bdf8'; ctx.fillRect(p.x-9, p.y-3, 18, 9); }
-  else if (p.kind === 'plant_pot') { ctx.fillStyle='#92400e'; ctx.fillRect(p.x-10, p.y+2, 20, 14); ctx.fillStyle='#16a34a'; ctx.beginPath(); ctx.arc(p.x, p.y-4, 14, 0, Math.PI*2); ctx.fill(); }
-  else if (p.kind === 'bush') { ctx.fillStyle='rgba(0,0,0,0.22)'; ctx.beginPath(); ctx.ellipse(p.x, p.y+12, 16, 6, 0, 0, Math.PI*2); ctx.fill(); ctx.fillStyle='#15803d'; ctx.beginPath(); ctx.arc(p.x, p.y+2, 14, 0, Math.PI*2); ctx.fill(); ctx.fillStyle='#22c55e'; ctx.beginPath(); ctx.arc(p.x-4, p.y-2, 8, 0, Math.PI*2); ctx.fill(); }
-  else if (p.kind === 'coral') { ctx.fillStyle='#f43f5e'; ctx.beginPath(); ctx.arc(p.x, p.y, 13, 0, Math.PI*2); ctx.fill(); ctx.fillStyle='#fde047'; ctx.beginPath(); ctx.arc(p.x+7, p.y+3, 8, 0, Math.PI*2); ctx.fill(); }
-  else if (p.kind === 'flower') { ctx.fillStyle='#16a34a'; ctx.fillRect(p.x-1, p.y, 2, 10); ctx.fillStyle=p.col||'#fb7185'; ctx.beginPath(); ctx.arc(p.x, p.y-2, 5, 0, Math.PI*2); ctx.fill(); }
-  else if (p.kind === 'pillar') { ctx.fillStyle='#e2e8f0'; ctx.fillRect(p.x-12, p.y-28, 24, 42); ctx.fillStyle='#facc15'; ctx.fillRect(p.x-15, p.y-32, 30, 6); ctx.fillRect(p.x-15, p.y+10, 30, 6); }
-  else if (p.kind === 'fountain') { ctx.fillStyle='#bae6fd'; ctx.beginPath(); ctx.ellipse(p.x, p.y+4, 34, 18, 0, 0, Math.PI*2); ctx.fill(); ctx.fillStyle='#38bdf8'; ctx.beginPath(); ctx.ellipse(p.x, p.y+4, 24, 11, 0, 0, Math.PI*2); ctx.fill(); ctx.fillStyle='#fff'; ctx.beginPath(); ctx.arc(p.x, p.y-8+Math.sin(animTime*6)*3, 8, 0, Math.PI*2); ctx.fill(); }
-  else if (p.kind === 'container') { ctx.fillStyle=p.col||'#3b82f6'; ctx.fillRect(p.x-22, p.y-16, 44, 32); ctx.strokeStyle='#0f172a'; ctx.lineWidth=2; ctx.strokeRect(p.x-22, p.y-16, 44, 32); }
-  else if (p.kind === 'bench') { ctx.fillStyle='rgba(0,0,0,0.22)'; ctx.fillRect(p.x-28, p.y+8, 56, 7); ctx.fillStyle='#78350f'; ctx.fillRect(p.x-28, p.y-6, 56, 14); ctx.fillStyle='#b45309'; ctx.fillRect(p.x-26, p.y-4, 52, 6); }
-  else if (p.kind === 'chair') { ctx.fillStyle='#92400e'; ctx.fillRect(p.x-8, p.y-6, 16, 14); ctx.fillStyle='#d97706'; ctx.fillRect(p.x-8, p.y-12, 16, 6); }
-  else if (p.kind === 'table') { ctx.fillStyle='#78350f'; ctx.fillRect(p.x-30, p.y-14, 60, 28); ctx.fillStyle='#d97706'; ctx.fillRect(p.x-27, p.y-11, 54, 22); }
-  else if (p.kind === 'shelf') { ctx.fillStyle='#451a03'; ctx.fillRect(p.x-32, p.y-16, 64, 24); ['#ef4444','#38bdf8','#facc15','#22c55e'].forEach((c,i)=>{ctx.fillStyle=c;ctx.fillRect(p.x-26+i*14,p.y-12,10,16);}); }
-  else if (p.kind === 'lantern') { ctx.fillStyle='#334155'; ctx.fillRect(p.x-3, p.y-24, 6, 36); const g=ctx.createRadialGradient(p.x,p.y-28,2,p.x,p.y-28,26); g.addColorStop(0,p.col||'rgba(254,240,138,0.85)'); g.addColorStop(1,'rgba(254,240,138,0)'); ctx.fillStyle=g; ctx.beginPath(); ctx.arc(p.x,p.y-28,26,0,Math.PI*2); ctx.fill(); ctx.fillStyle='#fef08a'; ctx.beginPath(); ctx.arc(p.x,p.y-28,6,0,Math.PI*2); ctx.fill(); }
-  else if (p.kind === 'statue') { ctx.fillStyle='#94a3b8'; ctx.fillRect(p.x-20, p.y+12, 40, 12); ctx.fillStyle='#cbd5e1'; ctx.fillRect(p.x-10, p.y-14, 20, 26); ctx.beginPath(); ctx.arc(p.x, p.y-22, 10, 0, Math.PI*2); ctx.fill(); }
-  else if (p.kind === 'stall') { ctx.fillStyle='#78350f'; ctx.fillRect(p.x-36, p.y+6, 72, 22); ctx.fillStyle=p.col||'#ef4444'; ctx.fillRect(p.x-40, p.y-22, 80, 22); ctx.fillStyle='#f8fafc'; ctx.fillRect(p.x-40, p.y-22, 16, 22); ctx.fillRect(p.x-8, p.y-22, 16, 22); ctx.fillRect(p.x+24, p.y-22, 16, 22); ctx.fillStyle='#0f172a'; ctx.font='bold 9px "Press Start 2P", monospace'; ctx.textAlign='center'; ctx.fillStyle='#fde047'; ctx.fillText(p.title||'SHOP', p.x, p.y-28); }
-  ctx.restore();
+  const x = p.x, y = p.y;
+  if (p.kind === 'rug') { ctx.fillStyle='rgba(153,27,27,0.38)'; ctx.fillRect(x-p.w/2,y-p.h/2,p.w,p.h); ctx.strokeStyle='#f8d030'; ctx.lineWidth=3; ctx.strokeRect(x-p.w/2+4,y-p.h/2+4,p.w-8,p.h-8); }
+  else if (p.kind === 'painting') { ctx.fillStyle='#78350f'; ctx.fillRect(x-24,y-14,48,26); ctx.fillStyle=p.col||'#38bdf8'; ctx.fillRect(x-20,y-10,40,18); }
+  else if (p.kind === 'bed_detail') { ctx.fillStyle='#f8fafc'; ctx.fillRect(x-16,y-14,14,10); ctx.fillStyle='#0284c7'; ctx.fillRect(x-16,y-4,32,16); }
+  else if (p.kind === 'desk_detail') { ctx.fillStyle='#fef08a'; ctx.fillRect(x-10,y-6,12,8); ctx.fillStyle='#475569'; ctx.fillRect(x+8,y-8,8,10); }
+  else if (p.kind === 'plant_pot') { ctx.fillStyle='#b45309'; ctx.fillRect(x-10,y+2,20,14); ctx.fillStyle='#16a34a'; ctx.beginPath(); ctx.arc(x,y-4,14,0,Math.PI*2); ctx.fill(); }
+  else if (p.kind === 'bench') { ctx.fillStyle='#78350f'; ctx.fillRect(x-24,y-6,48,12); ctx.fillStyle='#92400e'; ctx.fillRect(x-20,y+6,6,8); ctx.fillRect(x+14,y+6,6,8); }
+  else if (p.kind === 'chair') { ctx.fillStyle='#b45309'; ctx.fillRect(x-10,y-8,20,14); ctx.fillStyle='#78350f'; ctx.fillRect(x-10,y-14,20,6); }
+  else if (p.kind === 'table') { ctx.fillStyle='#78350f'; ctx.fillRect(x-26,y-14,52,28); ctx.fillStyle='#fef3c7'; ctx.fillRect(x-20,y-10,40,20); }
+  else if (p.kind === 'shelf') { ctx.fillStyle='#451a03'; ctx.fillRect(x-34,y-14,68,26); ctx.fillStyle='#ef4444'; ctx.fillRect(x-26,y-8,10,14); ctx.fillStyle='#38bdf8'; ctx.fillRect(x-10,y-8,10,14); ctx.fillStyle='#facc15'; ctx.fillRect(x+6,y-8,10,14); }
+  else if (p.kind === 'bush') { ctx.fillStyle='rgba(0,0,0,0.22)'; ctx.beginPath(); ctx.ellipse(x,y+12,18,6,0,0,Math.PI*2); ctx.fill(); ctx.fillStyle='#15803d'; ctx.beginPath(); ctx.arc(x,y+2,16,0,Math.PI*2); ctx.fill(); ctx.fillStyle='#22c55e'; ctx.beginPath(); ctx.arc(x-4,y-3,10,0,Math.PI*2); ctx.fill(); }
+  else if (p.kind === 'coral') { ctx.fillStyle='#fb7185'; ctx.beginPath(); ctx.arc(x-6,y+4,11,0,Math.PI*2); ctx.arc(x+7,y+2,9,0,Math.PI*2); ctx.fill(); ctx.fillStyle='#fde047'; ctx.beginPath(); ctx.arc(x,y-4,7,0,Math.PI*2); ctx.fill(); }
+  else if (p.kind === 'flower') { ctx.fillStyle='#16a34a'; ctx.fillRect(x-1,y,3,10); ctx.fillStyle=p.col||'#f472b6'; ctx.beginPath(); ctx.arc(x,y-2,5,0,Math.PI*2); ctx.fill(); }
+  else if (p.kind === 'pillar') { ctx.fillStyle='#cbd5e1'; ctx.fillRect(x-12,y-24,24,42); ctx.fillStyle='#f8fafc'; ctx.fillRect(x-15,y-28,30,6); ctx.fillRect(x-15,y+14,30,6); }
+  else if (p.kind === 'container') { ctx.fillStyle=p.col||'#ef4444'; ctx.fillRect(x-26,y-18,52,32); ctx.strokeStyle='#0f172a'; ctx.lineWidth=2; ctx.strokeRect(x-26,y-18,52,32); }
+  else if (p.kind === 'fountain') { ctx.fillStyle='#94a3b8'; ctx.beginPath(); ctx.ellipse(x,y+4,34,18,0,0,Math.PI*2); ctx.fill(); ctx.fillStyle='#38bdf8'; ctx.beginPath(); ctx.ellipse(x,y+4,26,12,0,0,Math.PI*2); ctx.fill(); ctx.fillStyle='#f8fafc'; ctx.fillRect(x-5,y-22,10,26); }
+  else if (p.kind === 'lantern') { ctx.fillStyle='#1e293b'; ctx.fillRect(x-3,y-22,6,34); ctx.fillStyle=p.col||'#fef08a'; ctx.beginPath(); ctx.arc(x,y-24,8,0,Math.PI*2); ctx.fill(); }
+  else if (p.kind === 'stall') {
+    ctx.fillStyle='#78350f'; ctx.fillRect(x-32,y-6,64,22);
+    ctx.fillStyle=p.col||'#ef4444'; ctx.fillRect(x-36,y-24,72,18);
+    ctx.fillStyle='#f8fafc'; ctx.fillRect(x-36,y-24,18,18); ctx.fillRect(x,y-24,18,18);
+    ctx.font='bold 9px "Press Start 2P",monospace'; ctx.textAlign='center'; ctx.fillStyle='#fef08a'; ctx.fillText(p.title||'',x,y-29);
+  } else if (p.kind === 'statue') {
+    const ka = p.kindAlt || 'statue';
+    ctx.fillStyle='#64748b'; ctx.fillRect(x-22,y+6,44,14);
+    if (ka === 'coral') { ctx.fillStyle='#fb7185'; ctx.beginPath(); ctx.arc(x,y-14,18,0,Math.PI*2); ctx.fill(); ctx.fillStyle='#fef08a'; ctx.beginPath(); ctx.arc(x,y-14,7,0,Math.PI*2); ctx.fill(); }
+    else if (ka === 'cauldron') { ctx.fillStyle='#1e293b'; ctx.beginPath(); ctx.arc(x,y-4,18,0,Math.PI*2); ctx.fill(); ctx.fillStyle='#f97316'; ctx.beginPath(); ctx.ellipse(x,y-12,13,5,0,0,Math.PI*2); ctx.fill(); }
+    else if (ka === 'totem') { ctx.fillStyle='#78350f'; ctx.fillRect(x-12,y-36,24,42); ctx.fillStyle='#fde047'; ctx.fillRect(x-7,y-28,5,5); ctx.fillRect(x+2,y-28,5,5); }
+    else if (ka === 'obelisk') { ctx.fillStyle='#d6d3d1'; ctx.beginPath(); ctx.moveTo(x,y-44); ctx.lineTo(x+14,y+6); ctx.lineTo(x-14,y+6); ctx.closePath(); ctx.fill(); }
+    else if (ka === 'crane') { ctx.fillStyle='#eab308'; ctx.fillRect(x-6,y-42,12,48); ctx.fillRect(x-6,y-42,36,8); }
+    else if (ka === 'angel') { ctx.fillStyle='#f8fafc'; ctx.beginPath(); ctx.arc(x,y-22,12,0,Math.PI*2); ctx.fill(); ctx.fillStyle='#fde047'; ctx.beginPath(); ctx.ellipse(x,y-36,14,4,0,0,Math.PI*2); ctx.fill(); }
+    else { ctx.fillStyle='#94a3b8'; ctx.fillRect(x-10,y-28,20,34); ctx.fillStyle='#facc15'; ctx.beginPath(); ctx.arc(x,y-34,10,0,Math.PI*2); ctx.fill(); }
+  }
 }
 
 function draw(){
@@ -2913,46 +2943,134 @@ function draw(){
   if(state.mode==='title')return;
   const camX=state.player.x-canvas.width/2+(Math.random()-0.5)*shake, camY=state.player.y-canvas.height/2+(Math.random()-0.5)*shake;
   ctx.save(); ctx.translate(-camX,-camY);
-  for(let y=0;y<state.mapH;y++)for(let x=0;x<state.mapW;x++)drawTile(state.tiles[y][x],x,y);
-  drawSkyCastleBackdrop(); drawBeachDecor();
+
+  const sx=Math.max(0,Math.floor(camX/TILE)), ex=Math.min(state.mapW-1,Math.ceil((camX+canvas.width)/TILE));
+  const sy=Math.max(0,Math.floor(camY/TILE)), ey=Math.min(state.mapH-1,Math.ceil((camY+canvas.height)/TILE));
+  for(let y=sy;y<=ey;y++) for(let x=sx;x<=ex;x++) drawTile(state.tiles[y][x],x,y);
+
+  drawSkyCastleBackdrop();
   state.decorProps.forEach(drawDecorProp);
-  state.signs.forEach(s=>{ ctx.fillStyle='#78350f';ctx.fillRect(s.x-3,s.y,6,28); ctx.fillStyle='#fef3c7';ctx.fillRect(s.x-54,s.y-16,108,22); ctx.strokeStyle='#451a03';ctx.lineWidth=2;ctx.strokeRect(s.x-54,s.y-16,108,22); ctx.fillStyle='#0f172a';ctx.font='bold 10px "VT323", monospace';ctx.textAlign='center';ctx.fillText(s.text,s.x,s.y-1); });
-  if(state.mode==='room'&&state.portalOpen){ const pulse=Math.sin(animTime*6)*5; const g=ctx.createRadialGradient(state.portalPos.x,state.portalPos.y,4,state.portalPos.x,state.portalPos.y,42+pulse); g.addColorStop(0,'#fff');g.addColorStop(0.45,'#38bdf8');g.addColorStop(1,'rgba(56,189,248,0)'); ctx.fillStyle=g;ctx.beginPath();ctx.arc(state.portalPos.x,state.portalPos.y,42+pulse,0,Math.PI*2);ctx.fill(); ctx.font='12px "Press Start 2P", monospace';ctx.textAlign='center';ctx.fillStyle='#fde047';ctx.fillText('PORTAL [F]',state.portalPos.x,state.portalPos.y-46); }
-  drawDockAndAscent(state.dock); drawPoneglyphs();
-  if(state.mode==='interior'&&state.stairs){ ctx.fillStyle='#451a03';ctx.fillRect(state.stairs.x-24,state.stairs.y-18,48,36); ctx.fillStyle='#facc15';for(let i=0;i<4;i++)ctx.fillRect(state.stairs.x-20,state.stairs.y-14+i*9,40,4); ctx.font='11px "VT323", monospace';ctx.textAlign='center';ctx.fillStyle='#fde047';ctx.fillText(`Piso ${state.stairs.toFloor} [F]`,state.stairs.x,state.stairs.y-24); }
-  if(state.mode==='interior'&&state.secretDoor){ ctx.fillStyle='#1e1b4b';ctx.fillRect(state.secretDoor.x-20,state.secretDoor.y-22,40,40); ctx.strokeStyle='#c084fc';ctx.lineWidth=2;ctx.strokeRect(state.secretDoor.x-20,state.secretDoor.y-22,40,40); ctx.font='11px "VT323", monospace';ctx.textAlign='center';ctx.fillStyle='#e9d5ff';ctx.fillText('Secreto [F]',state.secretDoor.x,state.secretDoor.y-28); }
+  drawBeachDecor();
+
+  state.doors.forEach(d=>{
+    const px=d.x*TILE+TILE/2, py=d.y*TILE+TILE/2;
+    ctx.font='bold 12px "VT323",monospace'; ctx.textAlign='center';
+    const locked=d.targetType==='gym'&&!canEnterGym();
+    ctx.fillStyle='rgba(15,23,42,0.88)'; ctx.fillRect(px-58,py-38,116,18);
+    ctx.fillStyle=locked?'#f87171':'#fde047'; ctx.fillText(locked?'GYM Bloqueado':`${d.name} [F]`,px,py-25);
+  });
+
+  state.signs.forEach(s=>{
+    ctx.fillStyle='#78350f'; ctx.fillRect(s.x-4,s.y+8,8,16);
+    ctx.fillStyle='#fef3c7'; ctx.fillRect(s.x-48,s.y-12,96,22);
+    ctx.strokeStyle='#451a03'; ctx.lineWidth=2; ctx.strokeRect(s.x-48,s.y-12,96,22);
+    ctx.font='bold 11px "VT323",monospace'; ctx.textAlign='center'; ctx.fillStyle='#451a03'; ctx.fillText(s.text,s.x,s.y+3);
+  });
+
+  if (state.dock) drawDockAndAscent(state.dock);
+
+  if(state.stairs){
+    const st=state.stairs;
+    ctx.fillStyle='#fef08a'; ctx.fillRect(st.x-22,st.y-16,44,32); ctx.strokeStyle='#78350f'; ctx.lineWidth=3; ctx.strokeRect(st.x-22,st.y-16,44,32);
+    for(let i=-14;i<=14;i+=7){ctx.fillStyle='#78350f';ctx.fillRect(st.x+i-2,st.y-14,4,28);}
+    ctx.font='bold 12px "VT323",monospace'; ctx.textAlign='center'; ctx.fillStyle='#0f172a'; ctx.fillRect(st.x-54,st.y-36,108,18);
+    ctx.fillStyle='#fde047'; ctx.fillText(st.toFloor===2?'Subir Piso 2 [F]':'Bajar Piso 1 [F]',st.x,st.y-23);
+  }
+  if(state.secretDoor){
+    const sd=state.secretDoor;
+    ctx.fillStyle='#a855f7'; ctx.fillRect(sd.x-18,sd.y-18,36,36); ctx.strokeStyle='#fde047'; ctx.lineWidth=2; ctx.strokeRect(sd.x-18,sd.y-18,36,36);
+    ctx.font='bold 12px "VT323",monospace'; ctx.textAlign='center'; ctx.fillStyle='#f3e8ff'; ctx.fillText('Puerta Secreta [F]',sd.x,sd.y-25);
+  }
+
+  if(state.mode==='room'&&state.portalOpen){
+    const p=state.portalPos, r=24+Math.sin(animTime*6)*4;
+    const g=ctx.createRadialGradient(p.x,p.y,4,p.x,p.y,r+12); g.addColorStop(0,'#fff'); g.addColorStop(0.45,'#38bdf8'); g.addColorStop(1,'rgba(168,85,247,0)');
+    ctx.fillStyle=g; ctx.beginPath(); ctx.arc(p.x,p.y,r+12,0,Math.PI*2); ctx.fill();
+    ctx.font='12px "VT323",monospace'; ctx.textAlign='center'; ctx.fillStyle='#fef08a'; ctx.fillText('Portal [F]',p.x,p.y-34);
+  }
+
+  drawPoneglyphs();
   state.chests.forEach(drawChest);
 
-  const drawables=[];
-  state.npcs.forEach(n=>drawables.push({y:n.y,fn:()=>drawChibi(ctx,n.x,n.y,n.name,'down',n._walk||0,1,n.name)}));
-  state.mobs.forEach(m=>{if(m.alive)drawables.push({y:m.y,fn:()=>{drawChibi(ctx,m.x,m.y,'ZoneMob','down',animTime*6,1,m.name,{mobKind:m.kind});drawHpBar(m.x,m.y-36,36,m.hp,m.maxHp);}});});
-  if(state.boss&&state.boss.alive){const b=state.boss;drawables.push({y:b.y,fn:()=>{drawChibi(ctx,b.x,b.y,'Boss','down',animTime*5,b.scale||1.6,b.name);drawHpBar(b.x,b.y-66,76,b.hp,b.maxHp,'#ef4444',8);}});}
-  if(state.partner&&state.mode!=='room')drawables.push({y:state.partner.y,fn:()=>drawChibi(ctx,state.partner.x,state.partner.y,state.partner.id,state.partner.dir,state.partner.frame,1,state.partner.name,state.partner.look||getPlayerLook(state.partner.id))});
-  drawables.push({y:state.player.y,fn:()=>{
+  const drawables = [];
+  state.npcs.forEach(n => drawables.push({ y:n.y, draw:() => drawChibi(ctx,n.x,n.y,n.name,'down',n._walk||0,1,n.name) }));
+  state.mobs.forEach(m => {
+    if (!m.alive) return;
+    drawables.push({ y:m.y, draw:() => {
+      drawChibi(ctx,m.x,m.y,'ZoneMob','down',animTime*6,1,m.name,{mobKind:m.kind});
+      drawHpBar(m.x,m.y-36,42,m.hp,m.maxHp,'#ef4444',5);
+    }});
+  });
+  if (state.boss && state.boss.alive) {
+    const b = state.boss;
+    drawables.push({ y:b.y, draw:() => {
+      drawChibi(ctx,b.x,b.y,'Boss','down',animTime*5,b.scale||1.6,b.name);
+      drawHpBar(b.x,b.y-64,84,b.hp,b.maxHp,'#dc2626',8);
+    }});
+  }
+  if (state.partner) {
+    const p = state.partner;
+    drawables.push({ y:p.y, draw:() => drawChibi(ctx,p.x,p.y,p.id,p.dir,p.frame,1,p.name,p.look) });
+  }
+  drawables.push({ y:state.player.y, draw:() => {
     if (state.gearTimer > 0) {
-      ctx.save();
-      ctx.strokeStyle = '#fde047'; ctx.lineWidth = 3;
-      ctx.beginPath(); ctx.arc(state.player.x, state.player.y, 28 + Math.sin(animTime*12)*3, 0, Math.PI*2); ctx.stroke();
+      ctx.save(); ctx.strokeStyle = state.roomSlashTimer > 0 ? '#38bdf8' : '#fde047';
+      ctx.lineWidth = 3; ctx.setLineDash([8,6]);
+      ctx.beginPath(); ctx.arc(state.player.x, state.player.y, 128, 0, Math.PI*2); ctx.stroke();
       ctx.restore();
     }
     drawChibi(ctx,state.player.x,state.player.y,state.player.id,state.player.dir,state.player.frame,1,state.player.name,getPlayerLook(state.player.id));
-    drawHpBar(state.player.x,state.player.y-36,38,state.player.hp,state.player.maxHp);
   }});
-  drawables.sort((a,b)=>a.y-b.y).forEach(d=>d.fn());
+  drawables.sort((a,b) => a.y - b.y).forEach(d => d.draw());
 
-  state.particles.forEach(p=>{ctx.fillStyle=p.col;ctx.globalAlpha=0.55;ctx.fillRect(p.x,p.y,3,3);ctx.globalAlpha=1;});
-  state.busterWaves.forEach(w=>{ctx.save();ctx.strokeStyle='#f97316';ctx.lineWidth=4;ctx.globalAlpha=Math.max(0,w.life/0.55);ctx.beginPath();ctx.arc(w.x,w.y,w.r,0,Math.PI*2);ctx.stroke();ctx.restore();});
-  state.meteorWaves.forEach(w=>{ctx.save();ctx.strokeStyle='#fde047';ctx.lineWidth=3;ctx.globalAlpha=Math.max(0,w.life/0.75);ctx.beginPath();ctx.arc(w.x,w.y,w.r,0,Math.PI*2);ctx.stroke();ctx.restore();});
-  state.slashes.forEach(s=>{ ctx.save();ctx.globalAlpha=s.life/s.maxLife;ctx.strokeStyle=s.col;ctx.lineWidth=6;ctx.beginPath();ctx.arc(s.x,s.y,s.r*(1.2-s.life/s.maxLife*0.4),0,Math.PI*2);ctx.stroke();ctx.restore(); });
-  state.projectiles.forEach(p=>{ctx.fillStyle=p.col;ctx.beginPath();ctx.arc(p.x,p.y,p.kind==='quake'?14:8,0,Math.PI*2);ctx.fill();ctx.strokeStyle=p.c2;ctx.lineWidth=2;ctx.stroke();});
-  ctx.font='bold 14px "Press Start 2P", monospace';ctx.textAlign='center';
+  state.busterWaves.forEach(w => {
+    ctx.save(); ctx.strokeStyle=`rgba(249,115,22,${Math.max(0,w.life*1.6)})`; ctx.lineWidth=5;
+    ctx.beginPath(); ctx.arc(w.x,w.y,w.r,0,Math.PI*2); ctx.stroke(); ctx.restore();
+  });
+  state.meteorWaves.forEach(w => {
+    ctx.save(); ctx.strokeStyle=`rgba(253,224,71,${Math.max(0,w.life*1.4)})`; ctx.lineWidth=6;
+    ctx.beginPath(); ctx.arc(w.x,w.y,w.r,0,Math.PI*2); ctx.stroke(); ctx.restore();
+  });
+
+  state.projectiles.forEach(p=>{
+    ctx.save();
+    if (p.kind === 'fire') { ctx.fillStyle='#f97316'; ctx.beginPath(); ctx.arc(p.x,p.y,11,0,Math.PI*2); ctx.fill(); ctx.fillStyle='#fde047'; ctx.beginPath(); ctx.arc(p.x,p.y,6,0,Math.PI*2); ctx.fill(); }
+    else if (p.kind === 'ice') { ctx.fillStyle='#bae6fd'; ctx.beginPath(); ctx.moveTo(p.x,p.y-12); ctx.lineTo(p.x+10,p.y); ctx.lineTo(p.x,p.y+12); ctx.lineTo(p.x-10,p.y); ctx.closePath(); ctx.fill(); }
+    else if (p.kind === 'quake') { ctx.strokeStyle='#f8fafc'; ctx.lineWidth=3; ctx.beginPath(); ctx.arc(p.x,p.y,13,0,Math.PI*2); ctx.stroke(); }
+    else if (p.kind === 'room') { ctx.strokeStyle='#38bdf8'; ctx.lineWidth=2.5; ctx.beginPath(); ctx.arc(p.x,p.y,14,0,Math.PI*2); ctx.stroke(); }
+    else if (p.kind === 'dark') { ctx.fillStyle='#0f172a'; ctx.beginPath(); ctx.arc(p.x,p.y,12,0,Math.PI*2); ctx.fill(); ctx.strokeStyle='#c084fc'; ctx.lineWidth=2; ctx.stroke(); }
+    else if (p.kind === 'light') { ctx.fillStyle='#fef9c3'; ctx.fillRect(p.x-18,p.y-3,36,6); }
+    else if (p.kind === 'mochi') { ctx.fillStyle='#f472b6'; ctx.beginPath(); ctx.arc(p.x,p.y,10,0,Math.PI*2); ctx.fill(); }
+    else if (p.kind === 'sun') { ctx.fillStyle='#fde047'; ctx.beginPath(); ctx.arc(p.x,p.y,12,0,Math.PI*2); ctx.fill(); ctx.fillStyle='#ffffff'; ctx.beginPath(); ctx.arc(p.x,p.y,6,0,Math.PI*2); ctx.fill(); }
+    else { ctx.fillStyle=p.col; ctx.beginPath(); ctx.arc(p.x,p.y,8,0,Math.PI*2); ctx.fill(); }
+    ctx.restore();
+  });
+
+  state.slashes.forEach(s=>{
+    ctx.save(); const alpha = Math.max(0, s.life/(s.maxLife||0.26));
+    const ang = s.dir==='up'?-Math.PI/2:(s.dir==='down'?Math.PI/2:(s.dir==='left'?Math.PI:0));
+    ctx.strokeStyle = s.col; ctx.globalAlpha = alpha;
+    if (s.style === 'wave') {
+      ctx.lineWidth = 6; ctx.beginPath(); ctx.arc(s.x,s.y,s.r*(1.15-alpha*0.35),0,Math.PI*2); ctx.stroke();
+    } else if (s.style === 'burst') {
+      ctx.lineWidth = 5;
+      for (let i=0;i<8;i++){ const a=i*Math.PI/4; ctx.beginPath(); ctx.moveTo(s.x+Math.cos(a)*16,s.y+Math.sin(a)*16); ctx.lineTo(s.x+Math.cos(a)*s.r,s.y+Math.sin(a)*s.r); ctx.stroke(); }
+    } else {
+      ctx.lineWidth = 7; ctx.beginPath(); ctx.arc(s.x,s.y,s.r*0.72,ang-0.95,ang+0.95); ctx.stroke();
+    }
+    ctx.restore();
+  });
+
+  ctx.font='bold 15px "Press Start 2P",monospace'; ctx.textAlign='center';
   state.dmgTexts.forEach(d=>{ctx.fillStyle='#000';ctx.fillText(d.t,d.x+2,d.y+2);ctx.fillStyle=d.col;ctx.fillText(d.t,d.x,d.y);});
-  ctx.font='15px "VT323", monospace';
-  state.effects.forEach(e=>{ctx.fillStyle='#fef08a';ctx.fillText(e.t,e.x,e.y);});
+  ctx.font='bold 18px "VT323",monospace';
+  state.effects.forEach(e=>{ctx.fillStyle='#0f172a';ctx.fillText(e.t,e.x+1,e.y+1);ctx.fillStyle='#fde047';ctx.fillText(e.t,e.x,e.y);});
+  state.particles.forEach(p=>{ctx.fillStyle=p.col||'rgba(255,255,255,0.55)';ctx.fillRect(p.x,p.y,3,3);});
   ctx.restore();
 }
-
 requestAnimationFrame(loop);
 </script>
+
+<FollowUp label="¿Quieres que agregue un indicador visual de 'Compañero listo' en el HUD?" query="Sí, agrega un indicador visual en el HUD que muestre si mi compañero ya completó la isla y si el barco está listo." />
 </body>
 </html>
