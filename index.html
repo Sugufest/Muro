@@ -204,7 +204,7 @@
   #partnerMenu button:hover { border-color: #f8d030; background: #26354d; }
 
   #chatHud {
-    position: fixed; bottom: 14px; left: 14px; z-index: 32;
+    position: fixed; bottom: 14px; left: 14px; z-index: 42;
     width: min(340px, calc(100vw - 440px));
     min-width: 240px;
     pointer-events: none;
@@ -1291,21 +1291,9 @@ function handleIncomingNetMessage(d) {
   const startX = prev ? prev.x : d.x;
   const startY = prev ? prev.y : d.y;
 
-  let vx = 0, vy = 0;
-  if (prev && prev.lastSnapTime) {
-    const dtSnap = Math.max(0.08, Math.min(2.5, (nowPerf - prev.lastSnapTime) / 1000));
-    const instVx = (d.x - prev.targetX) / dtSnap;
-    const instVy = (d.y - prev.targetY) / dtSnap;
-    const speed = Math.hypot(instVx, instVy);
-    if (speed < 480) {
-      vx = (prev.vx || 0) * 0.45 + instVx * 0.55;
-      vy = (prev.vy || 0) * 0.45 + instVy * 0.55;
-    }
-  }
-
   state.partner = {
     id: d.id, name: d.name, x: startX, y: startY, targetX: d.x, targetY: d.y,
-    vx, vy, predAge: 0, lastSnapTime: nowPerf, dir: d.dir,
+    lastSnapTime: nowPerf, dir: d.dir,
     frame: prev ? prev.frame : (d.frame || 0), look: d.look || (prev ? prev.look : null)
   };
   state.partnerLastSeen = nowPerf;
@@ -1325,6 +1313,7 @@ const netBridge = {
       .then(r => r.json())
       .then(data => {
         if (!data || !data.ok) return;
+        let maxTs = this.lastChatAt;
         if (data.wallets && state.mode !== 'title') {
           const myKey = state.player.id.toUpperCase();
           const sheetBal = Number(data.wallets[myKey]);
@@ -1356,7 +1345,7 @@ const netBridge = {
         }
         if (Array.isArray(data.messages)) {
           data.messages.forEach(m => {
-            if (m.createdAt > this.lastChatAt) this.lastChatAt = m.createdAt;
+            if (m.createdAt > maxTs) maxTs = m.createdAt;
             if (m.sender === state.player.name) return;
             handleIncomingNetMessage({
               room: m.room, type: 'chat', id: m.sender === 'Adrián' ? 'adrian' : 'eduardo',
@@ -1366,21 +1355,22 @@ const netBridge = {
         }
         if (Array.isArray(data.events)) {
           data.events.forEach(ev => {
-            if (ev.createdAt > this.lastChatAt) this.lastChatAt = ev.createdAt;
+            if (ev.createdAt > maxTs) maxTs = ev.createdAt;
             const senderId = ev.idPlayer || ev.id;
             if (!ev || senderId === state.player.id) return;
             handleIncomingNetMessage({ ...ev, id: senderId, _mid: ev.id });
           });
         }
+        if (maxTs > this.lastChatAt) this.lastChatAt = Math.max(0, maxTs - 1500);
       })
       .catch(() => {});
   },
   connect(roomCode) {
     this.room = (roomCode || 'XXXX').trim().toUpperCase() || 'XXXX';
-    this.lastChatAt = Date.now() - 5000;
+    this.lastChatAt = Date.now() - 10000;
     if (this.pollTimer) { clearInterval(this.pollTimer); this.pollTimer = null; }
     this.pollOnce();
-    this.pollTimer = setInterval(() => this.pollOnce(), 950);
+    this.pollTimer = setInterval(() => this.pollOnce(), 650);
   },
   send(payload) {
     const msg = { ...payload, room: this.room, _mid: payload._mid || `${this.room}_${payload.id || 'p'}_${Date.now()}_${Math.random().toString(36).slice(2,7)}` };
@@ -1646,7 +1636,7 @@ function drawForestNightAtmosphere(camX, camY) {
   const W = state.mapW * TILE, H = state.mapH * TILE;
   ctx.save();
   ctx.fillStyle = 'rgba(4, 12, 22, 0.44)';
-  ctx.fillRect(0, 0, W, H);
+  ctx.fillRect(camX, camY, canvas.width, canvas.height);
 
   ctx.globalCompositeOperation = 'lighter';
   const lights = [];
@@ -2798,21 +2788,17 @@ function update(dt, now) {
 
   if (state.partner && state.partner.targetX !== undefined) {
     const p = state.partner;
-    p.predAge = (p.predAge || 0) + dt;
-    const predCap = 0.35;
-    const decay = p.predAge < predCap ? 1 : Math.max(0, 1 - (p.predAge - predCap) * 3.5);
-    const predX = p.targetX + (p.vx || 0) * Math.min(p.predAge, predCap) * decay;
-    const predY = p.targetY + (p.vy || 0) * Math.min(p.predAge, predCap) * decay;
-
-    const dxp = predX - p.x;
-    const dyp = predY - p.y;
+    const dxp = p.targetX - p.x;
+    const dyp = p.targetY - p.y;
     const distP = Math.hypot(dxp, dyp);
-    if (distP > 480) { p.x = p.targetX; p.y = p.targetY; }
-    else {
-      const alpha = 1 - Math.exp(-16 * dt);
-      p.x += dxp * alpha; p.y += dyp * alpha;
-      const spd = Math.hypot(p.vx || 0, p.vy || 0);
-      if (spd > 14 || distP > 3) p.frame += dt * Math.min(20, Math.max(10, spd * 0.08));
+    if (distP > 520) {
+      p.x = p.targetX;
+      p.y = p.targetY;
+    } else if (distP > 1.5) {
+      const alpha = 1 - Math.exp(-12 * dt);
+      p.x += dxp * alpha;
+      p.y += dyp * alpha;
+      p.frame += dt * 14;
     }
   }
 
@@ -2868,7 +2854,7 @@ function update(dt, now) {
     : `${state.mode}:${state.scenario}:${state.currentInteriorType||''}:${state.floor}`;
   const movedEnough = !state._lastSent || Math.hypot(state.player.x - state._lastSent.x, state.player.y - state._lastSent.y) >= 8 || state.player.dir !== state._lastSent.dir;
   const heartbeatDue = !state._posTick || (now - state._posTick) >= 1200;
-  if ((movedEnough && (!state._posTick || (now - state._posTick) >= 260)) || heartbeatDue) {
+  if ((movedEnough && (!state._posTick || (now - state._posTick) >= 220)) || heartbeatDue) {
     state._posTick = now;
     state._lastSent = { x: state.player.x, y: state.player.y, dir: state.player.dir };
     netBridge.send({ room:state.room, mode:state.mode, scenario:state.scenario, context:ctxKey, id:state.player.id, name:state.player.name, x:state.player.x, y:state.player.y, dir:state.player.dir, frame:state.player.frame, look:getPlayerLook(state.player.id) });
@@ -2941,88 +2927,107 @@ function drawDecorProp(p) {
   else if (p.kind === 'plant_pot') { ctx.fillStyle='#b45309'; ctx.fillRect(x-11,y+2,22,14); ctx.fillStyle='#16a34a'; ctx.beginPath(); ctx.arc(x,y-4,14,0,Math.PI*2); ctx.fill(); }
   else if (p.kind === 'bench') { ctx.fillStyle='#78350f'; ctx.fillRect(x-26,y-6,52,14); ctx.fillStyle='#334155'; ctx.fillRect(x-22,y+6,6,8); ctx.fillRect(x+16,y+6,6,8); }
   else if (p.kind === 'chair') { ctx.fillStyle='#92400e'; ctx.fillRect(x-9,y-9,18,18); ctx.fillStyle='#78350f'; ctx.fillRect(x-9,y-14,18,6); }
-  else if (p.kind === 'lantern') {
-    const glow = ctx.createRadialGradient(x,y-20,2,x,y-20,state.scenario===3?56:32);
-    glow.addColorStop(0,state.scenario===3?'rgba(254,240,138,0.85)':'rgba(254,240,138,0.55)');
-    glow.addColorStop(1,'rgba(254,240,138,0)');
-    ctx.fillStyle=glow; ctx.beginPath(); ctx.arc(x,y-20,state.scenario===3?56:32,0,Math.PI*2); ctx.fill();
-    ctx.fillStyle='#334155'; ctx.fillRect(x-3,y-14,6,30); ctx.fillStyle=p.col||'#fef08a'; ctx.beginPath(); ctx.arc(x,y-20,8,0,Math.PI*2); ctx.fill();
-  }
+  else if (p.kind === 'bush') { ctx.fillStyle='rgba(0,0,0,0.22)'; ctx.beginPath(); ctx.ellipse(x,y+12,18,6,0,0,Math.PI*2); ctx.fill(); ctx.fillStyle='#166534'; ctx.beginPath(); ctx.arc(x,y+2,15,0,Math.PI*2); ctx.fill(); ctx.fillStyle='#22c55e'; ctx.beginPath(); ctx.arc(x-4,y-2,9,0,Math.PI*2); ctx.fill(); }
+  else if (p.kind === 'coral') { ctx.fillStyle='#fb7185'; ctx.beginPath(); ctx.arc(x,y+2,13,0,Math.PI*2); ctx.fill(); ctx.fillStyle='#fde047'; ctx.beginPath(); ctx.arc(x+8,y+4,7,0,Math.PI*2); ctx.fill(); }
+  else if (p.kind === 'flower') { ctx.fillStyle=p.col||'#f472b6'; ctx.beginPath(); ctx.arc(x,y,6,0,Math.PI*2); ctx.fill(); ctx.fillStyle='#fef08a'; ctx.beginPath(); ctx.arc(x,y,2.5,0,Math.PI*2); ctx.fill(); }
+  else if (p.kind === 'lantern') { ctx.fillStyle='#334155'; ctx.fillRect(x-3,y-26,6,34); ctx.fillStyle=p.col||'#fde047'; ctx.beginPath(); ctx.arc(x,y-30,8,0,Math.PI*2); ctx.fill(); }
+  else if (p.kind === 'fountain') { ctx.fillStyle='#cbd5e1'; ctx.beginPath(); ctx.ellipse(x,y+6,32,16,0,0,Math.PI*2); ctx.fill(); ctx.fillStyle='#38bdf8'; ctx.beginPath(); ctx.ellipse(x,y+4,23,10,0,0,Math.PI*2); ctx.fill(); ctx.fillStyle='#f8fafc'; ctx.beginPath(); ctx.arc(x,y-10,9,0,Math.PI*2); ctx.fill(); }
+  else if (p.kind === 'pillar') { ctx.fillStyle='#e2e8f0'; ctx.fillRect(x-12,y-26,24,38); ctx.fillStyle='#facc15'; ctx.fillRect(x-14,y-29,28,6); }
+  else if (p.kind === 'container') { ctx.fillStyle=p.col||'#ef4444'; ctx.fillRect(x-22,y-16,44,28); ctx.strokeStyle='#f8fafc'; ctx.lineWidth=2; ctx.strokeRect(x-22,y-16,44,28); }
   else if (p.kind === 'statue') {
-    ctx.fillStyle='#64748b'; ctx.fillRect(x-16,y+6,32,12); ctx.fillStyle='#cbd5e1'; ctx.fillRect(x-9,y-16,18,24);
-    if (p.kindAlt === 'coral') { ctx.fillStyle='#fb7185'; ctx.beginPath(); ctx.arc(x,y-22,13,0,Math.PI*2); ctx.fill(); }
-    else if (p.kindAlt === 'cauldron') { ctx.fillStyle='#1e293b'; ctx.beginPath(); ctx.arc(x,y-6,15,0,Math.PI*2); ctx.fill(); ctx.fillStyle='#38bdf8'; ctx.beginPath(); ctx.arc(x,y-14,8,0,Math.PI*2); ctx.fill(); }
-    else if (p.kindAlt === 'totem') { ctx.fillStyle='#7c3aed'; ctx.fillRect(x-11,y-30,22,20); ctx.fillStyle='#fde047'; ctx.fillRect(x-6,y-24,4,4); ctx.fillRect(x+2,y-24,4,4); }
-    else if (p.kindAlt === 'obelisk') { ctx.fillStyle='#d97706'; ctx.beginPath(); ctx.moveTo(x-12,y+8); ctx.lineTo(x,y-38); ctx.lineTo(x+12,y+8); ctx.closePath(); ctx.fill(); }
-    else if (p.kindAlt === 'crane') { ctx.fillStyle='#f59e0b'; ctx.fillRect(x-4,y-42,8,50); ctx.fillRect(x-4,y-40,34,7); }
-    else if (p.kindAlt === 'angel') { ctx.fillStyle='#fef9c3'; ctx.beginPath(); ctx.arc(x,y-24,11,0,Math.PI*2); ctx.fill(); ctx.strokeStyle='#facc15'; ctx.lineWidth=2; ctx.strokeRect(x-14,y-34,28,8); }
-    else { ctx.fillStyle='#f8fafc'; ctx.beginPath(); ctx.arc(x,y-23,10,0,Math.PI*2); ctx.fill(); }
+    const ka = p.kindAlt || 'statue';
+    ctx.fillStyle='#64748b'; ctx.fillRect(x-20,y+8,40,12);
+    if (ka === 'coral') { ctx.fillStyle='#fb7185'; ctx.beginPath(); ctx.arc(x,y-8,18,0,Math.PI*2); ctx.fill(); ctx.fillStyle='#fde047'; ctx.beginPath(); ctx.arc(x,y-14,8,0,Math.PI*2); ctx.fill(); }
+    else if (ka === 'cauldron') { ctx.fillStyle='#1e293b'; ctx.beginPath(); ctx.arc(x,y-4,17,0,Math.PI*2); ctx.fill(); ctx.fillStyle='#f97316'; ctx.beginPath(); ctx.arc(x,y-12,10,0,Math.PI*2); ctx.fill(); }
+    else if (ka === 'totem') { ctx.fillStyle='#4c1d95'; ctx.fillRect(x-12,y-28,24,36); ctx.fillStyle='#fde047'; ctx.fillRect(x-7,y-20,14,5); ctx.fillRect(x-7,y-9,14,5); }
+    else if (ka === 'obelisk') { ctx.fillStyle='#a8a29e'; ctx.beginPath(); ctx.moveTo(x,y-38); ctx.lineTo(x+14,y+8); ctx.lineTo(x-14,y+8); ctx.closePath(); ctx.fill(); ctx.fillStyle='#f59e0b'; ctx.fillRect(x-3,y-20,6,18); }
+    else if (ka === 'crane') { ctx.fillStyle='#eab308'; ctx.fillRect(x-5,y-36,10,44); ctx.fillRect(x-5,y-36,34,8); }
+    else if (ka === 'angel') { ctx.fillStyle='#f8fafc'; ctx.beginPath(); ctx.arc(x,y-14,12,0,Math.PI*2); ctx.fill(); ctx.fillStyle='#fde047'; ctx.beginPath(); ctx.ellipse(x,y-28,15,4,0,0,Math.PI*2); ctx.fill(); }
+    else { ctx.fillStyle='#94a3b8'; ctx.fillRect(x-10,y-22,20,30); ctx.beginPath(); ctx.arc(x,y-28,9,0,Math.PI*2); ctx.fill(); }
   }
-  else if (p.kind === 'fountain') {
-    ctx.fillStyle='#94a3b8'; ctx.beginPath(); ctx.ellipse(x,y+4,32,16,0,0,Math.PI*2); ctx.fill();
-    ctx.fillStyle='#38bdf8'; ctx.beginPath(); ctx.ellipse(x,y+2,24,10,0,0,Math.PI*2); ctx.fill();
-    ctx.fillStyle='#f8fafc'; ctx.beginPath(); ctx.arc(x,y-14,8+Math.sin(animTime*6)*2,0,Math.PI*2); ctx.fill();
-  }
-  else if (p.kind === 'pillar') { ctx.fillStyle='#cbd5e1'; ctx.fillRect(x-12,y-36,24,52); ctx.fillStyle='#f8fafc'; ctx.fillRect(x-16,y-40,32,8); }
-  else if (p.kind === 'container') { ctx.fillStyle=p.col||'#ef4444'; ctx.fillRect(x-24,y-16,48,30); ctx.strokeStyle='#0f172a'; ctx.lineWidth=2; ctx.strokeRect(x-24,y-16,48,30); }
-  else if (p.kind === 'bush') {
-    ctx.fillStyle='rgba(0,0,0,0.22)'; ctx.beginPath(); ctx.ellipse(x,y+12,18,6,0,0,Math.PI*2); ctx.fill();
-    ctx.fillStyle=state.scenario===3?'#0f4c3a':'#16a34a'; ctx.beginPath(); ctx.arc(x,y+2,16,0,Math.PI*2); ctx.fill();
-    ctx.fillStyle=state.scenario===3?'#10b981':'#4ade80'; ctx.beginPath(); ctx.arc(x-5,y-3,9,0,Math.PI*2); ctx.fill();
-  }
-  else if (p.kind === 'coral') { ctx.fillStyle='#fb7185'; ctx.beginPath(); ctx.arc(x,y,13,0,Math.PI*2); ctx.fill(); ctx.fillStyle='#fde047'; ctx.beginPath(); ctx.arc(x+8,y+4,7,0,Math.PI*2); ctx.fill(); }
-  else if (p.kind === 'flower') { ctx.fillStyle=p.col||'#fb7185'; ctx.beginPath(); ctx.arc(x,y,6,0,Math.PI*2); ctx.fill(); }
   else if (p.kind === 'stall') {
-    ctx.fillStyle='#78350f'; ctx.fillRect(x-34,y-10,68,26);
-    ctx.fillStyle=p.col||'#ef4444'; ctx.fillRect(x-38,y-28,76,20);
-    ctx.fillStyle='#f8fafc'; ctx.font='bold 10px "Press Start 2P", monospace'; ctx.textAlign='center'; ctx.fillText(p.title||'TIENDA',x,y-14);
+    ctx.fillStyle='#78350f'; ctx.fillRect(x-34,y-4,68,22); ctx.fillStyle=p.col||'#ef4444'; ctx.fillRect(x-38,y-24,76,22);
+    ctx.fillStyle='#fef08a'; ctx.font='bold 10px "Press Start 2P", monospace'; ctx.textAlign='center'; ctx.fillText(p.title||'TIENDA',x,y-10);
   }
 }
 
-function draw(){
-  ctx.fillStyle='#020617'; ctx.fillRect(0,0,canvas.width,canvas.height);
+function draw() {
+  const th = VILLAGE_THEMES[state.scenario % VILLAGE_THEMES.length];
+  ctx.fillStyle=state.mode==='beach'?'#0284c7':(state.mode==='world'&&state.scenario===6?'#bae6fd':th.water);
+  ctx.fillRect(0,0,canvas.width,canvas.height);
   if(state.mode==='title')return;
-  const camX=state.player.x-canvas.width/2+(Math.random()-0.5)*shake, camY=state.player.y-canvas.height/2+(Math.random()-0.5)*shake;
+  const camX=Math.round(state.player.x-canvas.width/2+(Math.random()-0.5)*shake), camY=Math.round(state.player.y-canvas.height/2+(Math.random()-0.5)*shake);
   ctx.save(); ctx.translate(-camX,-camY);
-  for(let y=0;y<state.mapH;y++)for(let x=0;x<state.mapW;x++)drawTile(state.tiles[y][x],x,y);
+
+  const startX = Math.max(0, Math.floor(camX / TILE) - 1);
+  const endX   = Math.min(state.mapW - 1, Math.ceil((camX + canvas.width) / TILE) + 1);
+  const startY = Math.max(0, Math.floor(camY / TILE) - 1);
+  const endY   = Math.min(state.mapH - 1, Math.ceil((camY + canvas.height) / TILE) + 1);
+  for(let y=startY;y<=endY;y++) for(let x=startX;x<=endX;x++) drawTile(state.tiles[y][x],x,y);
+
   drawSkyCastleBackdrop();
   drawBeachDecor();
-  state.decorProps.forEach(drawDecorProp);
-  state.signs.forEach(s=>{ctx.fillStyle='#78350f';ctx.fillRect(s.x-4,s.y,8,24);ctx.fillStyle='#fef3c7';ctx.fillRect(s.x-42,s.y-18,84,22);ctx.fillStyle='#0f172a';ctx.font='bold 10px "VT323", monospace';ctx.textAlign='center';ctx.fillText(s.text,s.x,s.y-3);});
-  if(state.mode==='room'&&state.portalOpen){const g=ctx.createRadialGradient(state.portalPos.x,state.portalPos.y,4,state.portalPos.x,state.portalPos.y,46);g.addColorStop(0,'#fff');g.addColorStop(0.4,'#38bdf8');g.addColorStop(1,'rgba(56,189,248,0)');ctx.fillStyle=g;ctx.beginPath();ctx.arc(state.portalPos.x,state.portalPos.y,46,0,Math.PI*2);ctx.fill();}
-  drawDockAndAscent(state.dock);
-  if(state.mode==='interior'&&state.stairs){ctx.fillStyle='#f8d030';ctx.fillRect(state.stairs.x-22,state.stairs.y-22,44,44);ctx.fillStyle='#0f172a';ctx.font='bold 11px "Press Start 2P", monospace';ctx.textAlign='center';ctx.fillText(`P${state.stairs.toFloor}`,state.stairs.x,state.stairs.y+4);}
-  if(state.mode==='interior'&&state.secretDoor){ctx.fillStyle='#a855f7';ctx.fillRect(state.secretDoor.x-20,state.secretDoor.y-20,40,40);ctx.fillStyle='#fff';ctx.font='10px "VT323", monospace';ctx.textAlign='center';ctx.fillText('SECRETO [F]',state.secretDoor.x,state.secretDoor.y-26);}
-  state.chests.forEach(drawChest);
+  state.decorProps.forEach(p => {
+    if (p.x + 120 < camX || p.x - 120 > camX + canvas.width || p.y + 120 < camY || p.y - 120 > camY + canvas.height) return;
+    drawDecorProp(p);
+  });
   drawPoneglyphs();
-  state.npcs.forEach(n=>drawChibi(ctx,n.x,n.y,n.name,'down',n._walk||0,1.05,n.name));
-  state.mobs.forEach(m=>{if(!m.alive)return;drawChibi(ctx,m.x,m.y,'ZoneMob','down',0,1.0,m.name,{mobKind:m.kind});drawHpBar(m.x,m.y-36,44,m.hp,m.maxHp,'#f97316');});
-  if(state.boss&&state.boss.alive){const sc=state.boss.scale||1.6;drawChibi(ctx,state.boss.x,state.boss.y,'Boss','down',animTime*6,sc,state.boss.name);drawHpBar(state.boss.x,state.boss.y-64,84,state.boss.hp,state.boss.maxHp,'#ef4444',8);}
-  if(state.partner&&(performance.now()-state.partnerLastSeen)<12000)drawChibi(ctx,state.partner.x,state.partner.y,state.partner.id,state.partner.dir,state.partner.frame,1.05,state.partner.name,state.partner.look||getPlayerLook(state.partner.id));
-  drawChibi(ctx,state.player.x,state.player.y,state.player.id,state.player.dir,state.player.frame,1.05,state.player.name,getPlayerLook(state.player.id));
-  if (state.gearTimer > 0) {
-    const fName = state.player.equip.fruit ? state.player.equip.fruit.name : '';
-    const isRoom = fName.includes('Ope');
-    ctx.save();
-    ctx.strokeStyle = isRoom ? 'rgba(56,189,248,0.85)' : 'rgba(250,204,21,0.85)';
-    ctx.lineWidth = 3; ctx.setLineDash(isRoom ? [10,6] : []);
-    ctx.beginPath(); ctx.arc(state.player.x, state.player.y, isRoom ? 155 : 54, 0, Math.PI*2); ctx.stroke();
-    ctx.restore();
-  }
-  state.projectiles.forEach(p=>{ctx.save();ctx.fillStyle=p.col;ctx.beginPath();ctx.arc(p.x,p.y,11,0,Math.PI*2);ctx.fill();ctx.strokeStyle=p.c2||'#fff';ctx.lineWidth=2.5;ctx.stroke();ctx.restore();});
-  state.busterWaves.forEach(w=>{ctx.save();ctx.strokeStyle=`rgba(249,115,22,${Math.max(0,w.life*1.6)})`;ctx.lineWidth=5;ctx.beginPath();ctx.arc(w.x,w.y,w.r,0,Math.PI*2);ctx.stroke();ctx.restore();});
-  state.meteorWaves.forEach(w=>{ctx.save();ctx.strokeStyle=`rgba(253,224,71,${Math.max(0,w.life*1.3)})`;ctx.lineWidth=4;ctx.beginPath();ctx.arc(w.x,w.y,w.r,0,Math.PI*2);ctx.stroke();ctx.restore();});
+  state.signs.forEach(s=>{ctx.fillStyle='#78350f';ctx.fillRect(s.x-4,s.y,8,20);ctx.fillStyle='#fef3c7';ctx.fillRect(s.x-44,s.y-18,88,20);ctx.fillStyle='#1e293b';ctx.font='12px "VT323", monospace';ctx.textAlign='center';ctx.fillText(s.text,s.x,s.y-4);});
+  state.doors.forEach(d=>{const dx=d.x*TILE+24,dy=d.y*TILE-10;ctx.fillStyle='rgba(15,23,42,0.85)';ctx.fillRect(dx-52,dy-16,104,18);ctx.fillStyle='#fde047';ctx.font='12px "VT323", monospace';ctx.textAlign='center';ctx.fillText(d.name,dx,dy-3);});
+  if(state.mode==='room'&&state.portalOpen){const p=state.portalPos,r=18+Math.sin(animTime*6)*4;ctx.strokeStyle='#38bdf8';ctx.lineWidth=4;ctx.beginPath();ctx.arc(p.x,p.y,r,0,Math.PI*2);ctx.stroke();ctx.fillStyle='rgba(56,189,248,0.28)';ctx.beginPath();ctx.arc(p.x,p.y,r-4,0,Math.PI*2);ctx.fill();ctx.fillStyle='#e0f2fe';ctx.font='13px "VT323", monospace';ctx.textAlign='center';ctx.fillText('Portal [F]',p.x,p.y-28);}
+  if(state.mode==='interior'&&state.stairs){const s=state.stairs;ctx.fillStyle='#fef08a';ctx.fillRect(s.x-20,s.y-14,40,28);ctx.fillStyle='#0f172a';ctx.font='12px "VT323", monospace';ctx.textAlign='center';ctx.fillText(`Piso ${s.toFloor} [F]`,s.x,s.y-20);}
+  if(state.mode==='interior'&&state.secretDoor){const sd=state.secretDoor;ctx.strokeStyle='#c084fc';ctx.lineWidth=3;ctx.strokeRect(sd.x-18,sd.y-18,36,36);ctx.fillStyle='#e9d5ff';ctx.font='12px "VT323", monospace';ctx.textAlign='center';ctx.fillText('Secreto [F]',sd.x,sd.y-24);}
+  drawDockAndAscent(state.dock);
+  state.chests.forEach(drawChest);
+
+  const drawList=[];
+  state.npcs.forEach(n=>drawList.push({y:n.y,fn:()=>drawChibi(ctx,n.x,n.y,n.name,n.staticNpc?'down':'right',n._walk||0,1,n.name)}));
+  state.mobs.forEach(m=>{if(!m.alive)return;drawList.push({y:m.y,fn:()=>{drawChibi(ctx,m.x,m.y,'ZoneMob','down',animTime*8,1,m.name,{mobKind:m.kind});drawHpBar(m.x,m.y-36,38,m.hp,m.maxHp,'#ef4444');}});});
+  if(state.boss&&state.boss.alive){const b=state.boss;drawList.push({y:b.y,fn:()=>{drawChibi(ctx,b.x,b.y,'Boss','down',animTime*6,b.scale||1.6,b.name);drawHpBar(b.x,b.y-76,90,b.hp,b.maxHp,'#facc15',8);}});}
+  if(state.partner&&(performance.now()-state.partnerLastSeen)<45000){const p=state.partner;drawList.push({y:p.y,fn:()=>drawChibi(ctx,p.x,p.y,p.id,p.dir||'down',p.frame||0,1,p.name,p.look||getPlayerLook(p.id))});}
+  drawList.push({y:state.player.y,fn:()=>{
+    if (state.gearTimer > 0) {
+      const fName = state.player.equip.fruit ? state.player.equip.fruit.name : '';
+      ctx.save();
+      ctx.strokeStyle = fName.includes('Nika') ? '#fde047' : (fName.includes('Ope') ? '#38bdf8' : '#ef4444');
+      ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.arc(state.player.x, state.player.y, fName.includes('Ope') ? 105 : 46, 0, Math.PI*2); ctx.stroke();
+      ctx.restore();
+    }
+    drawChibi(ctx,state.player.x,state.player.y,state.player.id,state.player.dir,state.player.frame,1,state.player.name,getPlayerLook(state.player.id));
+  }});
+  drawList.sort((a,b)=>a.y-b.y).forEach(o=>o.fn());
+
+  state.busterWaves.forEach(w => { ctx.strokeStyle=`rgba(249,115,22,${w.life*1.6})`; ctx.lineWidth=5; ctx.beginPath(); ctx.arc(w.x,w.y,w.r,0,Math.PI*2); ctx.stroke(); });
+  state.meteorWaves.forEach(w => { ctx.strokeStyle=`rgba(253,224,71,${w.life*1.3})`; ctx.lineWidth=4; ctx.beginPath(); ctx.arc(w.x,w.y,w.r,0,Math.PI*2); ctx.stroke(); });
   state.slashes.forEach(s=>{
-    const p=1-s.life/s.maxLife; ctx.save(); ctx.strokeStyle=s.col; ctx.globalAlpha=Math.max(0,1-p);
-    if(s.style==='wave'){ctx.lineWidth=6;ctx.beginPath();ctx.arc(s.x,s.y,s.r*(0.35+p*0.75),0,Math.PI*2);ctx.stroke();}
-    else if(s.style==='burst'){ctx.lineWidth=5;for(let i=0;i<6;i++){const a=i*Math.PI/3+p;ctx.beginPath();ctx.moveTo(s.x+Math.cos(a)*16,s.y+Math.sin(a)*16);ctx.lineTo(s.x+Math.cos(a)*s.r,s.y+Math.sin(a)*s.r);ctx.stroke();}}
-    else{ctx.lineWidth=7;const base=s.dir==='up'?-Math.PI/2:(s.dir==='down'?Math.PI/2:(s.dir==='left'?Math.PI:0));ctx.beginPath();ctx.arc(s.x,s.y,s.r*(0.45+p*0.55),base-0.95,base+0.95);ctx.stroke();}
+    ctx.save();
+    const alpha = Math.max(0, s.life/s.maxLife);
+    ctx.strokeStyle = s.col; ctx.globalAlpha = alpha;
+    if (s.style === 'wave') {
+      ctx.lineWidth = 6; ctx.beginPath(); ctx.arc(s.x, s.y, s.r*(1.15-alpha*0.3), 0, Math.PI*2); ctx.stroke();
+    } else if (s.style === 'burst') {
+      for (let i=0; i<6; i++) {
+        const a = (Math.PI*2/6)*i + animTime*4;
+        ctx.beginPath(); ctx.moveTo(s.x, s.y); ctx.lineTo(s.x+Math.cos(a)*s.r, s.y+Math.sin(a)*s.r); ctx.lineWidth=4; ctx.stroke();
+      }
+    } else {
+      const base = s.dir==='up'?-Math.PI/2:(s.dir==='down'?Math.PI/2:(s.dir==='left'?Math.PI:0));
+      ctx.lineWidth = 7; ctx.beginPath(); ctx.arc(s.x, s.y, s.r*0.62, base-0.85, base+0.85); ctx.stroke();
+    }
     ctx.restore();
   });
-  state.particles.forEach(p=>{ctx.fillStyle=p.col;ctx.globalAlpha=0.7;ctx.fillRect(p.x,p.y,4,4);}); ctx.globalAlpha=1;
+  state.projectiles.forEach(p=>{
+    ctx.save();
+    ctx.fillStyle = p.col;
+    ctx.beginPath(); ctx.arc(p.x, p.y, p.kind==='quake'?14:9, 0, Math.PI*2); ctx.fill();
+    ctx.strokeStyle = p.c2 || '#fff'; ctx.lineWidth = 2.5; ctx.stroke();
+    ctx.restore();
+  });
+  state.particles.forEach(p=>{ctx.fillStyle=p.col;ctx.fillRect(p.x,p.y,3,3);});
   drawForestNightAtmosphere(camX, camY);
-  state.dmgTexts.forEach(d=>{ctx.font='bold 16px "Press Start 2P", monospace';ctx.fillStyle=d.col;ctx.textAlign='center';ctx.fillText(d.t,d.x,d.y);});
-  state.effects.forEach(e=>{ctx.font='bold 18px "VT323", monospace';ctx.fillStyle='#fde047';ctx.textAlign='center';ctx.fillText(e.t,e.x,e.y);});
+  state.dmgTexts.forEach(d=>{ctx.font='bold 15px "Press Start 2P", monospace';ctx.fillStyle=d.col;ctx.textAlign='center';ctx.fillText(d.t,d.x,d.y);});
+  state.effects.forEach(e=>{ctx.font='18px "VT323", monospace';ctx.fillStyle='#fef08a';ctx.textAlign='center';ctx.fillText(e.t,e.x,e.y);});
   ctx.restore();
 }
 requestAnimationFrame(loop);
