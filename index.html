@@ -3031,6 +3031,139 @@ function draw() {
   ctx.restore();
 }
 requestAnimationFrame(loop);
+  <script>
+(function () {
+  const SEEN_IDS = new Set();
+  const normId = (v) => {
+    const s = String(v || '').trim().toLowerCase();
+    if (s === 'eduardo') return 'eduardo';
+    if (s === 'adrian' || s === 'adrián') return 'adrian';
+    return s;
+  };
+
+  function markSeen(id) {
+    if (!id) return false;
+    const k = String(id);
+    if (SEEN_IDS.has(k)) return true;
+    SEEN_IDS.add(k);
+    if (SEEN_IDS.size > 600) {
+      const first = SEEN_IDS.values().next().value;
+      SEEN_IDS.delete(first);
+    }
+    return false;
+  }
+
+  const origSendAction = window.sendCoopAction || window.enviarAccion;
+  window.sendKissAction = function (targetName) {
+    const mid = 'kiss_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7);
+    markSeen(mid);
+    if (typeof window.showToast === 'function') {
+      window.showToast('💋 Besaste a ' + (targetName || 'tu compañero'));
+    }
+    if (window.netBridge && typeof window.netBridge.send === 'function') {
+      window.netBridge.send({
+        type: 'action',
+        action: 'kiss',
+        _mid: mid,
+        id: window.state?.player?.id || 'adrian',
+        name: window.state?.player?.name || 'Jugador',
+        scenario: window.state?.scenario ?? 0,
+        room: window.state?.room || 'XXXX'
+      });
+    } else if (typeof origSendAction === 'function') {
+      origSendAction('kiss', targetName);
+    }
+  };
+
+  window.applyRemoteSyncPatch = function (payload) {
+    if (!payload || !window.state) return;
+    const myId = normId(window.state.player?.id);
+
+    if (Array.isArray(payload.players)) {
+      window.remoteTargets = window.remoteTargets || {};
+      payload.players.forEach((p) => {
+        const pid = normId(p.id);
+        if (!pid || pid === myId) return;
+        window.remoteTargets[pid] = {
+          x: Number(p.x),
+          y: Number(p.y),
+          dir: p.dir || 'down',
+          frame: Number(p.frame || 0),
+          scenario: p.scenario ?? 0,
+          name: p.name || pid,
+          look: p.look || null
+        };
+      });
+    }
+
+    if (Array.isArray(payload.messages)) {
+      payload.messages.forEach((m) => {
+        if (!m || !m.text) return;
+        const mid = m.id || (m.sender + ':' + m.text + ':' + (m.createdAt || ''));
+        if (markSeen(mid)) return;
+        if (normId(m.senderId || m.sender) === myId && m.sender === window.state.player?.name) return;
+        if (typeof window.pushChatMessage === 'function') {
+          window.pushChatMessage(m.sender || 'Compañero', m.text, false);
+        }
+      });
+    }
+
+    if (Array.isArray(payload.events)) {
+      payload.events.forEach((ev) => {
+        if (!ev) return;
+        const eid = ev.id || (ev.type + ':' + ev.idPlayer + ':' + (ev.createdAt || ''));
+        if (markSeen(eid)) return;
+        const senderId = normId(ev.idPlayer || ev.id);
+        if (senderId && senderId === myId) return;
+        if (ev.type === 'action' && (ev.action === 'kiss' || !ev.action)) {
+          if (typeof window.showToast === 'function') {
+            window.showToast('💋 ' + (ev.name || 'Tu compañero') + ' te dio un beso');
+          }
+          if (window.state?.effects) {
+            window.state.effects.push({
+              x: window.state.player.x,
+              y: window.state.player.y - 30,
+              t: '💋 te dio un beso',
+              life: 1.4
+            });
+          }
+        }
+      });
+    }
+  };
+
+  if (window.netBridge && typeof window.netBridge.pollOnce === 'function') {
+    const origPollOnce = window.netBridge.pollOnce.bind(window.netBridge);
+    window.netBridge.pollOnce = function () {
+      const res = origPollOnce();
+      if (res && typeof res.then === 'function') {
+        res.then((data) => { if (data) window.applyRemoteSyncPatch(data); }).catch(() => {});
+      }
+      return res;
+    };
+  }
+
+  const origRaf = window.requestAnimationFrame.bind(window);
+  let lastLerp = performance.now();
+  function tickLerp(now) {
+    const dt = Math.min(0.05, (now - lastLerp) / 1000);
+    lastLerp = now;
+    if (window.remoteTargets && window.state && window.state.partner) {
+      const pid = normId(window.state.partner.id);
+      const tgt = window.remoteTargets[pid];
+      if (tgt) {
+        const cur = window.state.partner;
+        const alpha = 1 - Math.exp(-14 * dt);
+        cur.x += (tgt.x - cur.x) * alpha;
+        cur.y += (tgt.y - cur.y) * alpha;
+        cur.dir = tgt.dir;
+        cur.frame = tgt.frame;
+      }
+    }
+    origRaf(tickLerp);
+  }
+  origRaf(tickLerp);
+})();
 </script>
 </body>
 </html>
