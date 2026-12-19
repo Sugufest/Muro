@@ -15,7 +15,7 @@
     --accent: #38bdf8;
   }
 
-- { box-sizing: border-box; user-select: none; }
+  * { box-sizing: border-box; user-select: none; }
   html, body {
     margin: 0; padding: 0; width: 100%; height: 100%;
     overflow: hidden; background: var(--bg); color: var(--text);
@@ -1103,6 +1103,10 @@ if (bc) {
       const labels = { kiss:'💋 te dio un beso', hug:'🤗 te abrazó', hit:'👊 te dio un golpe', piggyback:'🐴 se subió de caballito' };
       showToast(`${d.name} ${labels[d.action] || ''}`);
       state.effects.push({ x:state.player.x, y:state.player.y-30, t:labels[d.action] || '❤️', life:1.4 });
+      return;
+    }
+    if (state.mode === 'room' || (d.context && d.context.startsWith('room:'))) {
+      state.partner = null;
       return;
     }
     const myContext = `${state.mode}:${state.scenario}:${state.currentInteriorType||''}:${state.floor}`;
@@ -2452,7 +2456,10 @@ function update(dt, now) {
   updateRadarText();
   if (!document.getElementById('staffModal').classList.contains('hidden')) refreshStaffUI();
   if (state.mode==='room' && state.portalOpen && state.portalCooldown<=0 && Math.hypot(state.portalPos.x-state.player.x,state.portalPos.y-state.player.y)<34) { enterPortalToWorld(); return; }
-  if (bc) bc.postMessage({ room:state.room, context:`${state.mode}:${state.scenario}:${state.currentInteriorType||''}:${state.floor}`, id:state.player.id, name:state.player.name, x:state.player.x, y:state.player.y, dir:state.player.dir, frame:state.player.frame, look:getPlayerLook(state.player.id) });
+  const ctxKey = state.mode === 'room'
+    ? `room:${state.player.id}:${state.scenario}::${state.floor}`
+    : `${state.mode}:${state.scenario}:${state.currentInteriorType||''}:${state.floor}`;
+  if (bc) bc.postMessage({ room:state.room, context:ctxKey, id:state.player.id, name:state.player.name, x:state.player.x, y:state.player.y, dir:state.player.dir, frame:state.player.frame, look:getPlayerLook(state.player.id) });
   state.particles.forEach(p => { p.x += p.vx*dt; p.y += p.vy*dt; if (p.x > p.maxW) p.x = 0; if (p.y > p.maxH) p.y = 0; });
   state.projectiles = state.projectiles.filter(p => {
     p.x += p.vx*dt; p.y += p.vy*dt; p.life -= dt; let hit = false;
