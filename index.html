@@ -534,7 +534,7 @@
     <div class="staff-grid">
       <button class="btn small" onclick="staffUnlockAllVillages()">🗺️ Desbloquear 7/7 Aldeas</button>
       <button class="btn small blue" onclick="staffGiveAllLoot()">🎁 Dar Todo el Equipo/Frutas</button>
-      <button class="btn small" onclick="staffEnableDock()">🌊 Activar Chorro / Escalera</button>
+      <button class="btn small" onclick="staffEnableDock()">🌊 Activar Barco / Chorro</button>
       <button class="btn small blue" onclick="staffHeal()">💚 Curar al 100%</button>
       <button class="btn small" onclick="staffLevelUp()">⬆️ Subir +5 Niveles</button>
       <button class="btn small blue" onclick="staffSpawnMirrorChest()">📦 Cofre Espejo (Enel)</button>
@@ -837,6 +837,8 @@ let state = {
     inv: [{ id:'w0', slot:'weapon', name:'Espada de Entrenamiento', rarity:0, atk:5, def:0, hp:0 }]
   },
   partner: null, partnerLastSeen: 0, effects: [],
+  partnerProgress: { scenario: 0, gymCleared: {}, questDone: {}, lastSync: 0 },
+  coopBonusClaimed: {},
   mobs: [], boss: null, npcs: [], doors: [], stairs: null, secretDoor: null, dock: null, chests: [], openedChests: {},
   slashes: [], projectiles: [], dmgTexts: [], particles: [], mirrorChestSpawned: false, mirrorPieceCollected: false,
   cd: { 1:0, 2:0, 3:0, 4:0 }, mapW: 9, mapH: 8, tiles: [], decorProps: [], signs: [], booths: [],
@@ -850,6 +852,40 @@ let state = {
 };
 
 let dialogueQueue = [], onDialogueDone = null, keys = {}, shake = 0, animTime = 0;
+
+function isLocalQuestComplete(scId) {
+  const sc = SCENARIOS[scId];
+  if (!sc) return false;
+  if ((state.marinesDefeated[scId] || 0) < 2) return false;
+  if (sc.questType === 'talk') return !!state.npcTalked[scId];
+  if (sc.questType === 'villager') return !!state.questDelivered[scId];
+  if (sc.questType === 'relic_req') return state.relicPieces >= (sc.questCount || 2) || !!state.questItemsFound[scId];
+  return !!state.questItemsFound[scId];
+}
+
+function isPartnerOnline() {
+  return !!(state.partner && (performance.now() - state.partnerLastSeen) < 6000);
+}
+
+function isCoopIslandComplete(scId) {
+  const myDone = !!state.gymCleared[scId] && isLocalQuestComplete(scId);
+  const p = state.partnerProgress;
+  const partnerDone = !!(p && p.gymCleared && p.gymCleared[scId] && p.questDone && p.questDone[scId]);
+  return myDone && partnerDone;
+}
+
+function broadcastCoopProgress() {
+  if (!bc) return;
+  const scId = state.scenario;
+  bc.postMessage({
+    room: state.room,
+    type: 'coop_progress',
+    id: state.player.id,
+    scenario: scId,
+    gymCleared: !!state.gymCleared[scId],
+    questDone: isLocalQuestComplete(scId)
+  });
+}
 
 function renderChatMessages() {
   const el = document.getElementById('chatMessages');
@@ -934,6 +970,7 @@ function saveGameProgress() {
       openedChests: state.openedChests, mirrorPieceCollected: state.mirrorPieceCollected,
       bounty: state.bounty, poneglyphsFound: state.poneglyphsFound,
       eternalPoseUnlocked: state.eternalPoseUnlocked, miniBossesDefeated: state.miniBossesDefeated,
+      coopBonusClaimed: state.coopBonusClaimed,
       charCustom,
       player: {
         lv: state.player.lv, xp: state.player.xp, hp: state.player.hp,
@@ -966,6 +1003,7 @@ function loadGameProgress() {
     state.poneglyphsFound = d.poneglyphsFound || {};
     state.eternalPoseUnlocked = !!d.eternalPoseUnlocked;
     state.miniBossesDefeated = d.miniBossesDefeated || 0;
+    state.coopBonusClaimed = d.coopBonusClaimed || {};
     if (d.player) {
       state.player.lv = d.player.lv || 1;
       state.player.xp = d.player.xp || 0;
@@ -983,6 +1021,7 @@ function staffResetSave() {
   try { localStorage.removeItem(getSaveKey()); } catch (e) {}
   state.bounty = 0; state.poneglyphsFound = {}; state.eternalPoseUnlocked = false;
   state.relicPieces = 0; state.openedChests = {}; state.mirrorPieceCollected = false; state.miniBossesDefeated = 0;
+  state.coopBonusClaimed = {};
   state.player.lv = 1; state.player.xp = 0; getStats(); state.player.hp = state.player.maxHp;
   saveGameProgress(); updateHUD();
   showToast('🗑️ Guardado local reiniciado');
@@ -1037,6 +1076,7 @@ function toggleLogbook() {
       <div>🗿 <b>Poneglyphs descifrados:</b> ${pgCount} / 3</div>
       <div>🧭 <b>Eternal Pose:</b> ${state.eternalPoseUnlocked ? 'DESBLOQUEADO (rumbo a Laugh Tale)' : 'Bloqueado (alcanza ฿ 100,000,000)'}</div>
       <div>⚔️ <b>Enemigos derrotados:</b> ${mobsTotal} • <b>Mini-Jefes:</b> ${state.miniBossesDefeated} • <b>GYM superados:</b> ${gymsTotal} / 7</div>
+      <div>🤝 <b>Barco Cooperativo:</b> ${isCoopIslandComplete(state.scenario) ? 'LISTO (ambos completaron)' : 'Pendiente (ambos deben completar)'}</div>
       <div>🪞 <b>Reliquias del Espejo:</b> ${state.mirrorPieceCollected ? '7/7 (One Piece revelado)' : state.relicPieces + '/7'}</div>
       <div style="margin-top:8px;color:#7dd3fc;">Controles extra: <b>G</b> Gear/Haki • <b>C</b> Dash • <b>T</b> Tienda • <b>B</b> Bitácora • <b>Ctrl+Shift+S</b> Staff (Adrián)</div>
     `;
@@ -1126,7 +1166,7 @@ function staffMeteorShower() {
 }
 function staffUnlockAllVillages() { if (!isAdrianStaff()) return; state.unlockedScenario = 6; state.relicPieces = 6; saveGameProgress(); updateHUD(); showToast('🛡️ 7/7 aldeas desbloqueadas'); }
 function staffGiveAllLoot() { if (!isAdrianStaff()) return; LOOT_POOL.forEach(it => { if (!state.player.inv.some(x => x.id === it.id)) state.player.inv.push({ ...it }); }); saveGameProgress(); updateHUD(); showToast('🛡️ Todo el equipo y accesorios añadidos'); }
-function staffEnableDock() { if (!isAdrianStaff()) return; state.gymCleared[state.scenario] = true; saveGameProgress(); updateHUD(); showToast('🛡️ Chorro de agua / escalera activado al Este'); }
+function staffEnableDock() { if (!isAdrianStaff()) return; state.gymCleared[state.scenario] = true; state.npcTalked[state.scenario] = true; state.questItemsFound[state.scenario] = true; state.questDelivered[state.scenario] = true; state.marinesDefeated[state.scenario] = Math.max(2, state.marinesDefeated[state.scenario]||0); broadcastCoopProgress(); saveGameProgress(); updateHUD(); showToast('🛡️ Barco / Chorro activado para tu lado (falta compañero si no está listo)'); }
 function staffHeal() { if (!isAdrianStaff()) return; getStats(); state.player.hp = state.player.maxHp; updateHUD(); showToast('💚 HP restaurado al 100%'); }
 function staffLevelUp() { if (!isAdrianStaff()) return; state.player.lv += 5; getStats(); state.player.hp = state.player.maxHp; saveGameProgress(); updateHUD(); showToast(`⬆️ Subiste a Nv.${state.player.lv}`); }
 function staffReturnRoom() { if (!isAdrianStaff()) return; document.getElementById('staffModal').classList.add('hidden'); buildStarterRoom(state.player.id); canvas.focus(); }
@@ -1187,6 +1227,19 @@ if (bc) {
     if (d.type === 'bounty_sync') { state.bounty = Math.max(state.bounty, d.bounty || 0); updateHUD(); return; }
     if (d.type === 'buster_sync') { state.busterCall = !!d.active; showToast(d.active ? '💣 ¡Buster Call sincronizado!' : '💣 Buster Call detenido'); return; }
     if (d.type === 'chat') { pushChatMessage(d.sender, d.text, false); return; }
+    if (d.type === 'coop_status_req') { broadcastCoopProgress(); return; }
+    if (d.type === 'coop_progress') {
+      state.partnerProgress.scenario = d.scenario ?? 0;
+      state.partnerProgress.gymCleared[d.scenario] = !!d.gymCleared;
+      state.partnerProgress.questDone[d.scenario] = !!d.questDone;
+      state.partnerProgress.lastSync = performance.now();
+      if (isCoopIslandComplete(d.scenario) && !state.coopBonusClaimed[d.scenario]) {
+        state.coopBonusClaimed[d.scenario] = true;
+        addBounty(35000000 * (d.scenario + 1), '🤝 ¡Bono Cooperativo de Tripulación!');
+      }
+      updateHUD();
+      return;
+    }
     if (d.type === 'action') {
       const labels = { kiss:'💋 te dio un beso', hug:'🤗 te abrazó', hit:'👊 te dio un golpe' };
       showToast(`${d.name} ${labels[d.action] || ''}`);
@@ -1319,15 +1372,62 @@ function drawPoneglyphs() {
   });
 }
 
-function drawDockAndAscent(dock) {
-  if (!dock || !state.gymCleared[state.scenario]) return;
-  const x = dock.x, y = dock.y, isSky = state.scenario === 6;
+function drawPirateShip(bx, by) {
+  const bob = Math.sin(animTime * 2.5) * 4;
   ctx.save();
+  ctx.translate(bx, by + bob);
+  // Estela en el agua
+  ctx.fillStyle = 'rgba(255,255,255,0.45)';
+  ctx.beginPath(); ctx.ellipse(-52, 12, 34, 8, 0, 0, Math.PI*2); ctx.fill();
+  // Sombra
+  ctx.fillStyle = 'rgba(0,0,0,0.32)';
+  ctx.beginPath(); ctx.ellipse(0, 18, 56, 12, 0, 0, Math.PI*2); ctx.fill();
+  // Casco
+  ctx.fillStyle = '#78350f';
+  ctx.beginPath();
+  ctx.moveTo(-54, -4); ctx.lineTo(56, -4); ctx.lineTo(42, 16); ctx.lineTo(-42, 16);
+  ctx.closePath(); ctx.fill();
+  ctx.strokeStyle = '#facc15'; ctx.lineWidth = 2.5; ctx.stroke();
+  // Mascarón de proa (carnero/león)
+  ctx.fillStyle = '#fef3c7'; ctx.beginPath(); ctx.arc(52, -8, 10, 0, Math.PI*2); ctx.fill();
+  // Mástil y vela
+  ctx.fillStyle = '#451a03'; ctx.fillRect(-4, -64, 8, 62);
+  ctx.fillStyle = '#f8fafc';
+  ctx.beginPath(); ctx.moveTo(0, -56); ctx.quadraticCurveTo(32, -38, 0, -18); ctx.closePath(); ctx.fill();
+  ctx.strokeStyle = '#0f172a'; ctx.lineWidth = 1.5; ctx.stroke();
+  // Bandera
+  ctx.fillStyle = '#dc2626'; ctx.fillRect(-26, -68, 22, 13);
+  ctx.fillStyle = '#fde047'; ctx.fillRect(-17, -64, 5, 5);
+  ctx.restore();
+}
+
+function drawDockAndAscent(dock) {
+  if (!dock) return;
+  const x = dock.x, y = dock.y, isSky = state.scenario === 6, isWater7 = state.scenario === 5;
+  const coopReady = isCoopIslandComplete(state.scenario);
+
+  ctx.save();
+  // Muelle de madera
   ctx.fillStyle = '#451a03'; ctx.fillRect(x - 10, y - 22, 108, 44);
   for (let i = 0; i < 6; i++) { ctx.fillStyle = i % 2 === 0 ? '#b45309' : '#92400e'; ctx.fillRect(x - 6 + i * 17, y - 20, 14, 40); }
+  // Boyas decorativas en el muelle
+  ctx.fillStyle = '#ef4444'; ctx.beginPath(); ctx.arc(x - 4, y - 26, 5, 0, Math.PI*2); ctx.fill();
+  ctx.fillStyle = '#facc15'; ctx.beginPath(); ctx.arc(x - 4, y + 26, 5, 0, Math.PI*2); ctx.fill();
+
   const sx = x + 132, sy = y;
 
-  if (!isSky) {
+  if (!coopReady) {
+    ctx.font = 'bold 13px "VT323", monospace'; ctx.textAlign = 'center';
+    ctx.fillStyle = 'rgba(15,23,42,0.92)'; ctx.fillRect(sx - 125, sy - 38, 250, 26);
+    ctx.strokeStyle = '#f87171'; ctx.lineWidth = 2; ctx.strokeRect(sx - 125, sy - 38, 250, 26);
+    ctx.fillStyle = '#fecaca';
+    const pStatus = isPartnerOnline() ? 'Compañero: pendiente' : 'Compañero: sin conexión';
+    ctx.fillText(`Barco coop bloqueado (${pStatus})`, sx, sy - 20);
+    ctx.restore();
+    return;
+  }
+
+  if (isWater7) {
     const pulse = Math.sin(animTime * 8) * 6;
     const g = ctx.createLinearGradient(sx, sy + 20, sx, sy - 150);
     g.addColorStop(0, '#38bdf8'); g.addColorStop(0.6, '#bae6fd'); g.addColorStop(1, 'rgba(255,255,255,0.1)');
@@ -1341,9 +1441,15 @@ function drawDockAndAscent(dock) {
       ctx.fillStyle = '#ffffff'; ctx.fillRect(sx - 18, py, 36, 5);
     }
     ctx.font = 'bold 13px "VT323", monospace'; ctx.textAlign = 'center';
-    ctx.fillStyle = 'rgba(15,23,42,0.92)'; ctx.fillRect(sx - 84, sy - 172, 168, 22);
-    ctx.strokeStyle = '#38bdf8'; ctx.lineWidth = 2; ctx.strokeRect(sx - 84, sy - 172, 168, 22);
+    ctx.fillStyle = 'rgba(15,23,42,0.92)'; ctx.fillRect(sx - 92, sy - 172, 184, 22);
+    ctx.strokeStyle = '#38bdf8'; ctx.lineWidth = 2; ctx.strokeRect(sx - 92, sy - 172, 184, 22);
     ctx.fillStyle = '#e0f2fe'; ctx.fillText('Chorro al Castillo [F]', sx, sy - 156);
+  } else if (!isSky) {
+    drawPirateShip(sx, sy);
+    ctx.font = 'bold 13px "VT323", monospace'; ctx.textAlign = 'center';
+    ctx.fillStyle = 'rgba(15,23,42,0.92)'; ctx.fillRect(sx - 98, sy - 86, 196, 22);
+    ctx.strokeStyle = '#fde047'; ctx.lineWidth = 2; ctx.strokeRect(sx - 98, sy - 86, 196, 22);
+    ctx.fillStyle = '#fde047'; ctx.fillText('Barco Cooperativo [F]', sx, sy - 70);
   } else {
     ctx.fillStyle = '#fef9c3'; ctx.fillRect(sx - 28, sy - 18, 56, 36);
     ctx.strokeStyle = '#facc15'; ctx.lineWidth = 3; ctx.strokeRect(sx - 28, sy - 18, 56, 36);
@@ -2006,6 +2112,8 @@ function buildContinuousWorld(scId) {
   state.player.x = state.player.id === 'adrian' ? 35.5*TILE : 37.5*TILE;
   state.player.y = 14.0*TILE;
   seedParticles(W*TILE, H*TILE, state.laughTaleWeather ? 64 : 48);
+  if (bc) bc.postMessage({ room:state.room, type:'coop_status_req', id:state.player.id });
+  broadcastCoopProgress();
 }
 
 function buildInteriorMap(type, floor=1) {
@@ -2055,7 +2163,7 @@ function buildInteriorMap(type, floor=1) {
       state.npcs.push({
         name: isQuestVillager ? 'Cocinero del Puerto' : 'Aldeano', x:4*TILE, y:3*TILE,
         dialogues: isQuestVillager ? [`¡Necesito ${sc.questItem} para terminar el encargo!`, 'Si ya lo conseguiste, te daré el pase para el GYM.'] : ['¡Bienvenido! Qué cuarto tan acogedor.', 'Acércate a las escaleras y pulsa F para subir al 2do piso.'],
-        onTalk: () => { if (isQuestVillager && state.questItemsFound[state.scenario]) { state.questDelivered[state.scenario] = true; showToast(`¡Entregaste ${sc.questItem}!`); } }
+        onTalk: () => { if (isQuestVillager && state.questItemsFound[state.scenario]) { state.questDelivered[state.scenario] = true; broadcastCoopProgress(); saveGameProgress(); showToast(`¡Entregaste ${sc.questItem}!`); } }
       });
     }
     const qKey = `${state.scenario}:${type}:${floor}`;
@@ -2070,12 +2178,7 @@ function buildInteriorMap(type, floor=1) {
 }
 
 function canEnterGym() {
-  const sc = SCENARIOS[state.scenario];
-  if ((state.marinesDefeated[state.scenario] || 0) < 2) return false;
-  if (sc.questType === 'talk') return !!state.npcTalked[state.scenario];
-  if (sc.questType === 'villager') return !!state.questDelivered[state.scenario];
-  if (sc.questType === 'relic_req') return state.relicPieces >= (sc.questCount || 2) || !!state.questItemsFound[state.scenario];
-  return !!state.questItemsFound[state.scenario];
+  return isLocalQuestComplete(state.scenario);
 }
 
 function buildBeachMap() {
@@ -2168,7 +2271,7 @@ function updateRadarText() {
     else { const d = state.doors[0]; if (d) { target = { x:d.x*TILE+24, y:d.y*TILE+24 }; label = 'Salida'; } }
   } else if (state.mode === 'world') {
     const pg = state.poneglyphs.find(p => !p.collected);
-    if (state.gymCleared[state.scenario] && state.dock) { target = { x:state.dock.x+120, y:state.dock.y }; label = state.scenario===6 ? 'Portal Este' : 'Chorro Este'; }
+    if (isCoopIslandComplete(state.scenario) && state.dock) { target = { x:state.dock.x+120, y:state.dock.y }; label = state.scenario===5 ? 'Chorro Este' : (state.scenario===6 ? 'Portal Este' : 'Barco Este'); }
     else if (pg) { target = pg; label = 'Poneglyph'; }
     else {
       const gymDoor = state.doors.find(d => d.targetType === 'gym');
@@ -2211,12 +2314,15 @@ function updateHUD() {
   else if (state.mode === 'interior') {
     const isSecret = state.currentInteriorType && state.currentInteriorType.endsWith('_secret');
     document.getElementById('hudZone').textContent = isSecret ? 'Habitación Secreta' : (state.currentInteriorType==='gym' ? `GYM - ${sc.boss}` : `Cuarto (Piso ${state.floor})`);
-    document.getElementById('hudObj').textContent = isSecret ? '¡Encontraste una sala secreta!' : (state.currentInteriorType==='gym' ? (state.gymCleared[state.scenario] ? (state.scenario===6 && !state.mirrorPieceCollected ? '¡Abre el cofre dorado [F]!' : '¡Sal del GYM y sube por el chorro/escalera [F]!') : `Derrota a ${sc.boss}`) : 'Explora cofres o escaleras [F]');
+    document.getElementById('hudObj').textContent = isSecret ? '¡Encontraste una sala secreta!' : (state.currentInteriorType==='gym' ? (state.gymCleared[state.scenario] ? (state.scenario===6 && !state.mirrorPieceCollected ? '¡Abre el cofre dorado [F]!' : '¡Sal del GYM y reúne con tu compañero!') : `Derrota a ${sc.boss}`) : 'Explora cofres o escaleras [F]');
   } else if (state.mode === 'beach') { document.getElementById('hudZone').textContent = 'Paseo Colón • SuguFest'; document.getElementById('hudObj').textContent = '¡Habla con los NPCs y disfruta la feria!'; }
   else {
     const tx = Math.floor(state.player.x / TILE);
     document.getElementById('hudZone').textContent = `${sc.name} • ${tx < 25 ? 'OESTE' : (tx > 49 ? 'ESTE' : 'CENTRO')}`;
-    document.getElementById('hudObj').textContent = state.gymCleared[state.scenario] ? (state.scenario===5 ? '¡Ve al chorro de agua al Este [F]!' : (state.scenario===6 && state.mirrorPieceCollected ? '¡Ve al portal superior al Este [F]!' : '¡Entra al Salón del Trono por el cofre dorado!')) : (canEnterGym() ? '¡GYM desbloqueado! Sigue al Este' : `${sc.questLabel} • Enemigos (${mDef}/2)`);
+    const coopOk = isCoopIslandComplete(state.scenario);
+    document.getElementById('hudObj').textContent = coopOk
+      ? (state.scenario===5 ? '¡Chorro coop listo al Este [F]!' : (state.scenario===6 && state.mirrorPieceCollected ? '¡Portal superior listo [F]!' : '¡Barco coop listo al Este [F]!'))
+      : (state.gymCleared[state.scenario] ? 'Esperando que tu compañero complete su isla' : (canEnterGym() ? '¡GYM listo! Ve al Este' : `${sc.questLabel} • Enemigos (${mDef}/2)`));
   }
 }
 
@@ -2276,7 +2382,7 @@ function applyDamageToTargets(x, y, range, dmg, col) {
           addBounty(15000000 * (state.scenario+1), `Recompensa por ${m.name}`);
         }
         if (Math.random() < 0.35) { const drop = rollLootForScenario(state.scenario); state.player.inv.push(drop); showToast(`¡Botín [${RARITY_LABELS[drop.rarity]}]: ${drop.name}!`); }
-        updateHUD();
+        broadcastCoopProgress(); saveGameProgress(); updateHUD();
       }
     }
   });
@@ -2286,12 +2392,16 @@ function applyDamageToTargets(x, y, range, dmg, col) {
     if (state.boss.hp <= 0) {
       state.boss.alive = false; state.gymCleared[state.scenario] = true; shake = 14;
       addBounty(120000000 * (state.scenario+1), `¡Jefe ${state.boss.name} derrotado!`);
+      broadcastCoopProgress();
       const sc = SCENARIOS[state.scenario];
       if (state.scenario < 6) {
         state.relicPieces = Math.min(6, state.relicPieces+1);
         state.unlockedScenario = Math.max(state.unlockedScenario, state.scenario+1);
         saveGameProgress();
-        showDialogue([{ s:sc.boss, t:sc.defeatBoss }, { s:'Victoria', t:state.scenario===5 ? '¡Pieza #6 obtenida! Sal del GYM y sube por el chorro de agua al Castillo en el Cielo.' : `¡Pieza #${state.relicPieces} obtenida! Sal del GYM y ve al Este.` }]);
+        const coopTxt = isCoopIslandComplete(state.scenario)
+          ? (state.scenario===5 ? '¡Ambos listos! Sal del GYM y sube por el chorro al Castillo en el Cielo.' : '¡Ambos listos! El barco cooperativo ya te espera al Este.')
+          : 'Tu parte está lista. Espera a que tu compañero complete su isla para que aparezca el barco.';
+        showDialogue([{ s:sc.boss, t:sc.defeatBoss }, { s:'Tripulación', t:coopTxt }]);
       } else {
         state.mirrorChestSpawned = true; saveGameProgress();
         state.chests.push({ id:'ENEL_MIRROR_CHEST', x:state.boss.x, y:state.boss.y, opened:false, gold:true, mirrorPiece:true });
@@ -2352,13 +2462,17 @@ function useStairsIfNear() {
 }
 
 function boardShipIfNear() {
-  if (state.mode !== 'world' || !state.dock || !state.gymCleared[state.scenario]) return false;
+  if (state.mode !== 'world' || !state.dock) return false;
   if (Math.hypot(state.dock.x + 120 - state.player.x, state.dock.y - state.player.y) < 120) {
+    if (!isCoopIslandComplete(state.scenario)) {
+      showToast('⚓ ¡Falta que ambos jugadores completen las misiones y el GYM de esta isla!');
+      return true;
+    }
     if (state.scenario < 6) {
       state.scenario += 1; state.unlockedScenario = Math.max(state.unlockedScenario, state.scenario);
       saveGameProgress();
       buildContinuousWorld(state.scenario); beep(880, 0.18);
-      showToast(state.scenario===6 ? '🌊 ¡Subiste por el chorro de agua al Castillo en el Cielo!' : `¡Llegaste a ${SCENARIOS[state.scenario].name}!`);
+      showToast(state.scenario===6 ? '🌊 ¡El chorro los elevó al Castillo en el Cielo!' : `¡Zarparon juntos a ${SCENARIOS[state.scenario].name}!`);
       updateHUD();
     } else if (state.mirrorPieceCollected) {
       buildBeachMap();
@@ -2405,7 +2519,7 @@ function interact() {
         state.player.inv.push(drop); addBounty(100000000, `🏴‍☠️ Cofre Yonko: ${drop.name}`);
         saveGameProgress(); updateHUD(); return;
       }
-      if (c.questItem) { state.questItemsFound[state.scenario] = true; saveGameProgress(); showToast(`¡Encontraste ${c.questItem}!`); updateHUD(); return; }
+      if (c.questItem) { state.questItemsFound[state.scenario] = true; broadcastCoopProgress(); saveGameProgress(); showToast(`¡Encontraste ${c.questItem}!`); updateHUD(); return; }
       if (c.mirrorPiece) {
         state.mirrorPieceCollected = true; state.relicPieces = 7; saveGameProgress(); updateHUD();
         showDialogue([
@@ -2425,7 +2539,7 @@ function interact() {
   }
   for (const n of state.npcs) {
     if (Math.hypot(n.x-state.player.x, n.y-state.player.y) < 74) {
-      state.npcTalked[state.scenario] = true; if (n.onTalk) n.onTalk();
+      state.npcTalked[state.scenario] = true; if (n.onTalk) n.onTalk(); broadcastCoopProgress(); saveGameProgress();
       const extra = state.eternalPoseUnlocked ? [{ s:n.name, t:'(Eternal Pose) El eco de Laugh Tale acompaña su viaje.' }] : [];
       showDialogue(n.dialogues.map(t => ({ s:n.name, t })).concat(extra), updateHUD);
       return;
@@ -2439,7 +2553,7 @@ canvas.addEventListener('click', (e) => {
   const camX=state.player.x-canvas.width/2, camY=state.player.y-canvas.height/2, wx=e.clientX+camX, wy=e.clientY+camY;
   if (state.partner && Math.hypot(wx-state.partner.x, wy-state.partner.y)<42) { openPartnerMenu(e.clientX,e.clientY,state.partner.name); return; }
   closePartnerMenu();
-  if (state.mode==='world' && state.dock && state.gymCleared[state.scenario] && Math.hypot(wx-(state.dock.x+120), wy-state.dock.y)<80) { boardShipIfNear(); return; }
+  if (state.mode==='world' && state.dock && Math.hypot(wx-(state.dock.x+120), wy-state.dock.y)<80) { boardShipIfNear(); return; }
   if (state.mode==='interior' && state.stairs && Math.hypot(wx-state.stairs.x, wy-state.stairs.y)<44 && Math.hypot(state.player.x-state.stairs.x, state.player.y-state.stairs.y)<120) { useStairsIfNear(); return; }
   if (Math.hypot(wx-state.player.x, wy-state.player.y)<34) toggleEquip();
 });
@@ -2551,7 +2665,10 @@ function update(dt, now) {
   const ctxKey = state.mode === 'room'
     ? `room:${state.player.id}:${state.scenario}::${state.floor}`
     : `${state.mode}:${state.scenario}:${state.currentInteriorType||''}:${state.floor}`;
-  if (bc) bc.postMessage({ room:state.room, context:ctxKey, id:state.player.id, name:state.player.name, x:state.player.x, y:state.player.y, dir:state.player.dir, frame:state.player.frame, look:getPlayerLook(state.player.id) });
+  if (bc) {
+    bc.postMessage({ room:state.room, context:ctxKey, id:state.player.id, name:state.player.name, x:state.player.x, y:state.player.y, dir:state.player.dir, frame:state.player.frame, look:getPlayerLook(state.player.id) });
+    if (!state._coopTick || (now - state._coopTick) > 1500) { state._coopTick = now; broadcastCoopProgress(); }
+  }
   state.particles.forEach(p => { p.x += p.vx*dt; p.y += p.vy*dt; if (p.x > p.maxW) p.x = 0; if (p.y > p.maxH) p.y = 0; });
   state.projectiles = state.projectiles.filter(p => {
     p.x += p.vx*dt; p.y += p.vy*dt; p.life -= dt; let hit = false;
@@ -2647,29 +2764,31 @@ function draw(){
   drawSkyCastleBackdrop();
   drawBeachDecor();
   state.decorProps.forEach(drawDecorProp); drawDockAndAscent(state.dock);
-  state.signs.forEach(s=>{ ctx.fillStyle='#0f172a';ctx.fillRect(s.x-72,s.y-18,144,24); ctx.strokeStyle='#f8d030';ctx.lineWidth=2;ctx.strokeRect(s.x-72,s.y-18,144,24); ctx.fillStyle='#fde047';ctx.font='16px "VT323",monospace';ctx.textAlign='center';ctx.fillText(s.text,s.x,s.y-1); });
-  drawInteriorStairs(state.stairs);
-  if(state.mode==='room'&&state.portalOpen){ const r=20+Math.sin(animTime*6)*3; const g=ctx.createRadialGradient(state.portalPos.x,state.portalPos.y,3,state.portalPos.x,state.portalPos.y,r+14); g.addColorStop(0,'#ffffff');g.addColorStop(0.45,'#38bdf8');g.addColorStop(1,'rgba(56,189,248,0)'); ctx.fillStyle=g;ctx.beginPath();ctx.arc(state.portalPos.x,state.portalPos.y,r+14,0,Math.PI*2);ctx.fill(); ctx.font='9px "Press Start 2P"';ctx.textAlign='center';ctx.fillStyle='#fde047';ctx.fillText('PORTAL',state.portalPos.x,state.portalPos.y-30); }
-  drawPoneglyphs();
+  state.signs.forEach(s=>{ ctx.fillStyle='#0f172a';ctx.fillRect(s.x-72,s.y-18,144,24); ctx.strokeStyle='#f8d030';ctx.lineWidth=2;ctx.strokeRect(s.x-72,s.y-18,144,24); ctx.fillStyle='#fde047';ctx.font='12px "VT323",monospace';ctx.textAlign='center';ctx.fillText(s.text,s.x,s.y-2); });
+  if(state.mode==='room'&&state.portalOpen){ const r=24+Math.sin(animTime*6)*4; const g=ctx.createRadialGradient(state.portalPos.x,state.portalPos.y,4,state.portalPos.x,state.portalPos.y,r+14); g.addColorStop(0,'rgba(255,255,255,0.95)'); g.addColorStop(0.5,'rgba(56,189,248,0.65)'); g.addColorStop(1,'rgba(56,189,248,0)'); ctx.fillStyle=g;ctx.beginPath();ctx.arc(state.portalPos.x,state.portalPos.y,r+14,0,Math.PI*2);ctx.fill(); ctx.font='14px "VT323",monospace';ctx.fillStyle='#fde047';ctx.textAlign='center';ctx.fillText('Portal [F]',state.portalPos.x,state.portalPos.y-34); }
+  drawInteriorStairs(state.stairs); drawPoneglyphs();
+  if(state.mode==='interior'&&state.secretDoor){ ctx.fillStyle='#1e1b4b';ctx.fillRect(state.secretDoor.x-22,state.secretDoor.y-20,44,40); ctx.strokeStyle='#c084fc';ctx.lineWidth=3;ctx.strokeRect(state.secretDoor.x-22,state.secretDoor.y-20,44,40); ctx.font='13px "VT323",monospace';ctx.fillStyle='#e9d5ff';ctx.textAlign='center';ctx.fillText('Secreto [F]',state.secretDoor.x,state.secretDoor.y-26); }
   state.chests.forEach(drawChest);
-  state.mobs.forEach(m=>{ if(!m.alive)return; drawChibi(ctx,m.x,m.y,'ZoneMob','down',animTime*4+m.id,0.95,m.name,{mobKind:m.kind}); drawHpBar(m.x, m.y-45, 44, m.hp, m.maxHp, '#ef4444'); if(Math.sin(animTime*0.8 + m.id) > -0.35){ const bw = Math.min(220, ctx.measureText(m.sayText).width + 14); ctx.font='15px "VT323",monospace'; ctx.textAlign='center'; ctx.fillStyle='rgba(15,23,42,0.9)'; ctx.fillRect(m.x-bw/2, m.y-74, bw, 20); ctx.fillStyle='#fde047'; ctx.fillText(m.sayText, m.x, m.y-59); } });
-  if(state.boss&&state.boss.alive){ const sc = state.boss.scale || 1.65; drawChibi(ctx,state.boss.x,state.boss.y,'Boss','down',animTime*3,sc,state.boss.name); drawHpBar(state.boss.x, state.boss.y - 34*sc - 12, 92, state.boss.hp, state.boss.maxHp, '#f97316', 9); }
-  state.npcs.forEach(n=>{ const dir = n._ai && Math.abs(n._ai.vx)>1 ? (n._ai.vx<0?'left':'right') : 'down'; drawChibi(ctx,n.x,n.y,n.name,dir,(n._walk||animTime*2),1.05,n.name); });
-  if (state.gearTimer > 0 || state.roomSlashTimer > 0) {
-    ctx.save(); ctx.strokeStyle = 'rgba(56,189,248,0.65)'; ctx.setLineDash([7,5]); ctx.lineWidth = 2.5;
-    ctx.beginPath(); ctx.arc(state.player.x, state.player.y, 92, 0, Math.PI*2); ctx.stroke(); ctx.setLineDash([]); ctx.restore();
+  state.npcs.forEach(n=>drawChibi(ctx,n.x,n.y,n.name,'down',n._walk||0,1.08,n.name));
+  state.mobs.forEach(m=>{ if(!m.alive)return; drawChibi(ctx,m.x,m.y,'ZoneMob','down',animTime*6,1.06,m.name,{mobKind:m.kind}); drawHpBar(m.x,m.y-38,44,m.hp,m.maxHp,'#ef4444',5); });
+  if(state.boss&&state.boss.alive){ drawChibi(ctx,state.boss.x,state.boss.y,'Boss','down',animTime*5,state.boss.scale||1.6,state.boss.name); drawHpBar(state.boss.x,state.boss.y-72,96,state.boss.hp,state.boss.maxHp,'#f59e0b',8); }
+  if(state.partner&&(performance.now()-state.partnerLastSeen)<6000) {
+    drawChibi(ctx,state.partner.x,state.partner.y,state.partner.id,state.partner.dir,state.partner.frame,1.05,state.partner.name,state.partner.look||null);
+    if (state.stunTimer > 0) { ctx.font='16px "VT323",monospace'; ctx.fillStyle='#fde047'; ctx.textAlign='center'; ctx.fillText('💫 Haki', state.partner.x, state.partner.y-42); }
   }
-  const chars=[];
-  if(state.partner)chars.push({who:state.partner.id,x:state.partner.x,y:state.partner.y,dir:state.partner.dir,f:state.partner.frame,label:state.partner.name,look:state.partner.look});
-  chars.push({who:state.player.id,x:state.player.x,y:state.player.y,dir:state.player.dir,f:state.player.frame,label:state.player.name,look:getPlayerLook(state.player.id)});
-  chars.sort((a,b)=>a.y-b.y); chars.forEach(c=>drawChibi(ctx,c.x,c.y,c.who,c.dir,c.f,1.05,c.label,c.look));
-  state.particles.forEach(p=>{ctx.globalAlpha=0.65;ctx.fillStyle=p.col;ctx.fillRect(p.x,p.y,3.5,3.5);ctx.globalAlpha=1;});
-  state.busterWaves.forEach(w=>{ ctx.save(); ctx.strokeStyle = `rgba(249,115,22,${Math.max(0,w.life*1.6)})`; ctx.lineWidth = 5; ctx.beginPath(); ctx.arc(w.x, w.y, w.r, 0, Math.PI*2); ctx.stroke(); ctx.restore(); });
-  state.meteorWaves.forEach(w=>{ ctx.save(); ctx.strokeStyle = `rgba(253,224,71,${Math.max(0,w.life*1.4)})`; ctx.lineWidth = 6; ctx.beginPath(); ctx.arc(w.x, w.y, w.r, 0, Math.PI*2); ctx.stroke(); ctx.restore(); });
-  state.slashes.forEach(s=>{ const p = 1 - s.life/s.maxLife; ctx.save(); ctx.strokeStyle = s.col; if (s.style === 'arc') { const ang = s.dir==='up'?-Math.PI/2:(s.dir==='down'?Math.PI/2:(s.dir==='left'?Math.PI:0)); ctx.lineWidth = 7*(1-p); ctx.beginPath(); ctx.arc(s.x, s.y, s.r*(0.65+p*0.4), ang-0.8, ang+0.8); ctx.stroke(); } else if (s.style === 'wave') { ctx.lineWidth = 5*(1-p); ctx.beginPath(); ctx.arc(s.x, s.y, s.r*(0.3+p*0.85), 0, Math.PI*2); ctx.stroke(); } else { ctx.fillStyle = s.col; ctx.globalAlpha = 0.45*(1-p); ctx.beginPath(); ctx.arc(s.x, s.y, s.r*(0.4+p*0.8), 0, Math.PI*2); ctx.fill(); } ctx.restore(); });
-  state.projectiles.forEach(p=>{ ctx.save(); ctx.fillStyle = p.col; ctx.beginPath(); ctx.arc(p.x, p.y, 10, 0, Math.PI*2); ctx.fill(); ctx.fillStyle = p.c2; ctx.beginPath(); ctx.arc(p.x-2, p.y-2, 5, 0, Math.PI*2); ctx.fill(); ctx.restore(); });
-  state.dmgTexts.forEach(d=>{ctx.font='bold 14px "Press Start 2P"';ctx.textAlign='center';ctx.fillStyle=d.col;ctx.fillText(d.t,d.x,d.y);});
-  state.effects.forEach(e=>{ctx.font='bold 13px "VT323",monospace';ctx.textAlign='center';ctx.fillStyle='#fde047';ctx.fillText(e.t,e.x,e.y);});
+  if (state.roomSlashTimer > 0) {
+    ctx.save(); ctx.strokeStyle='rgba(56,189,248,0.85)'; ctx.lineWidth=3; ctx.setLineDash([10,6]);
+    ctx.beginPath(); ctx.arc(state.player.x, state.player.y, 130, 0, Math.PI*2); ctx.stroke(); ctx.restore();
+  }
+  drawChibi(ctx,state.player.x,state.player.y,state.player.id,state.player.dir,state.player.frame,1.05,state.player.name,getPlayerLook(state.player.id));
+  if (state.gearTimer > 0) { ctx.font='bold 15px "VT323",monospace'; ctx.fillStyle='#fde047'; ctx.textAlign='center'; ctx.fillText(`⚡ GEAR ${state.gearTimer.toFixed(1)}s`, state.player.x, state.player.y-48); }
+  state.projectiles.forEach(p=>{ ctx.save(); ctx.fillStyle=p.col; ctx.beginPath(); ctx.arc(p.x,p.y,11,0,Math.PI*2); ctx.fill(); ctx.strokeStyle=p.c2||'#fff'; ctx.lineWidth=2.5; ctx.stroke(); ctx.restore(); });
+  state.busterWaves.forEach(w=>{ ctx.save(); ctx.strokeStyle=`rgba(249,115,22,${Math.max(0,w.life)})`; ctx.lineWidth=6; ctx.beginPath(); ctx.arc(w.x,w.y,w.r,0,Math.PI*2); ctx.stroke(); ctx.restore(); });
+  state.meteorWaves.forEach(w=>{ ctx.save(); ctx.strokeStyle=`rgba(253,224,71,${Math.max(0,w.life)})`; ctx.lineWidth=5; ctx.beginPath(); ctx.arc(w.x,w.y,w.r,0,Math.PI*2); ctx.stroke(); ctx.restore(); });
+  state.slashes.forEach(s=>{ ctx.save(); ctx.strokeStyle=s.col; ctx.globalAlpha=Math.max(0,s.life/s.maxLife); ctx.lineWidth=s.style==='burst'?10:7; ctx.beginPath(); ctx.arc(s.x,s.y,s.r*(1.25-s.life*0.7),0,Math.PI*2); ctx.stroke(); ctx.restore(); });
+  state.particles.forEach(p=>{ctx.fillStyle=p.col;ctx.fillRect(p.x,p.y,3,3);});
+  state.dmgTexts.forEach(d=>{ctx.font='bold 16px "Press Start 2P",monospace';ctx.fillStyle=d.col;ctx.textAlign='center';ctx.fillText(d.t,d.x,d.y);});
+  state.effects.forEach(e=>{ctx.font='22px "VT323",monospace';ctx.fillStyle='#fde047';ctx.textAlign='center';ctx.fillText(e.t,e.x,e.y);});
   ctx.restore();
 }
 requestAnimationFrame(loop);
