@@ -203,6 +203,50 @@
   }
   #partnerMenu button:hover { border-color: #f8d030; background: #26354d; }
 
+  #chatHud {
+    position: fixed; bottom: 14px; left: 14px; z-index: 32;
+    width: min(340px, calc(100vw - 440px));
+    min-width: 240px;
+    pointer-events: none;
+    display: flex; flex-direction: column; gap: 6px;
+  }
+  #chatHud > * { pointer-events: auto; }
+  #chatMessages {
+    display: flex; flex-direction: column; gap: 5px;
+    pointer-events: none;
+  }
+  .chat-msg {
+    background: rgba(15, 23, 42, 0.92);
+    border: 2px solid #38bdf8;
+    border-radius: 6px;
+    padding: 5px 10px;
+    font-family: 'VT323', monospace;
+    font-size: 20px;
+    color: #f8fafc;
+    box-shadow: 0 4px 12px rgba(0,0,0,0.45);
+    word-break: break-word;
+  }
+  .chat-msg b { color: #fde047; }
+  #chatForm {
+    display: flex; gap: 6px;
+  }
+  #chatInput {
+    flex: 1;
+    background: rgba(15, 23, 42, 0.94);
+    color: #f8fafc;
+    border: 2px solid #f8d030;
+    border-radius: 6px;
+    padding: 6px 9px;
+    font-family: 'VT323', monospace;
+    font-size: 20px;
+    outline: none;
+  }
+  #chatSendBtn {
+    background: #f8d030; color: #0b132b; border: 2px solid #0b132b;
+    border-radius: 6px; padding: 6px 10px;
+    font-family: 'Press Start 2P', monospace; font-size: 9px; cursor: pointer;
+  }
+
   #equipModal .slots {
     display: grid; grid-template-columns: repeat(auto-fit, minmax(125px, 1fr));
     gap: 10px; margin: 12px 0;
@@ -223,13 +267,6 @@
     display: flex; justify-content: space-between; align-items: center;
     background: #1e293b; padding: 8px 10px; border-radius: 4px;
     font-family: 'VT323', monospace; font-size: 19px;
-  }
-
-  .controls-hint {
-    position: absolute; bottom: 14px; left: 14px;
-    background: rgba(15,23,42,0.88); border: 2px solid #475569;
-    padding: 8px 12px; border-radius: 6px;
-    font-family: 'VT323', monospace; font-size: 17px; color: #cbd5e1;
   }
 
   .bottom-origin {
@@ -443,11 +480,15 @@
     <button class="btn small" id="muteBtn" onclick="toggleMute()">🔊</button>
   </div>
 
-  <div class="controls-hint">
-    WASD/Flechas: Mover • C: Dash • Espacio/F: Interactuar • G: Gear/Haki • T: Tienda • B: Bitácora • E: Equipo
-  </div>
-
   <div class="bottom-origin" id="bottomOrigin">( Cumaná )</div>
+
+  <div id="chatHud">
+    <div id="chatMessages"></div>
+    <form id="chatForm" onsubmit="sendChatMessage(event)">
+      <input id="chatInput" type="text" maxlength="120" placeholder="Hablar con tu compañero..." autocomplete="off" />
+      <button id="chatSendBtn" type="submit">Enviar</button>
+    </form>
+  </div>
 
   <div class="hud-attacks" id="attackHud">
     <div class="atk-btn normal" id="btnAtk1" onclick="doAttack(1)">
@@ -542,7 +583,6 @@
   <button onclick="partnerAction('kiss')">💋 Besar</button>
   <button onclick="partnerAction('hug')">🤗 Abrazar</button>
   <button onclick="partnerAction('hit')">👊 Dar un golpe</button>
-  <button onclick="partnerAction('piggyback')">🐴 Subirse de caballito</button>
   <button onclick="closePartnerMenu()">✕ Cerrar</button>
 </div>
 
@@ -791,7 +831,7 @@ let state = {
   portalOpen: false, portalCooldown: 0,
   portalPos: { x: 6.2*TILE, y: 4.5*TILE }, phonePos: { x: 2.3*TILE, y: 1.5*TILE }, pcPos: { x: 3.5*TILE, y: 1.5*TILE },
   player: {
-    id:'adrian', name:'Adrián', x: 4.5*TILE, y: 4.8*TILE, dir:'down', frame:0, moving:false, riding:false,
+    id:'adrian', name:'Adrián', x: 4.5*TILE, y: 4.8*TILE, dir:'down', frame:0, moving:false,
     hp:120, maxHp:120, lv:1, xp:0, baseAtk:12, baseDef:4,
     equip: { weapon:null, helmet:null, armor:null, acc:null, fruit:null },
     inv: [{ id:'w0', slot:'weapon', name:'Espada de Entrenamiento', rarity:0, atk:5, def:0, hp:0 }]
@@ -805,10 +845,57 @@ let state = {
   gearTimer: 0, gearCd: 0, roomSlashTimer: 0,
   godMode: false, busterCall: false, busterTimer: 0, laughTaleWeather: false, showBountyPoster: true,
   poneglyphs: [], busterWaves: [], stunTimer: 0,
-  combo: 0, comboTimer: 0, dashCd: 0, meteorWaves: [], miniBossesDefeated: 0
+  combo: 0, comboTimer: 0, dashCd: 0, meteorWaves: [], miniBossesDefeated: 0,
+  chatMessages: []
 };
 
 let dialogueQueue = [], onDialogueDone = null, keys = {}, shake = 0, animTime = 0;
+
+function renderChatMessages() {
+  const el = document.getElementById('chatMessages');
+  if (!el) return;
+  el.innerHTML = '';
+  state.chatMessages.forEach(m => {
+    const div = document.createElement('div');
+    div.className = 'chat-msg';
+    div.innerHTML = `<b>${m.sender}:</b> ${escapeHtml(m.text)}`;
+    el.appendChild(div);
+  });
+}
+
+function escapeHtml(str) {
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function pushChatMessage(sender, text, broadcast=false) {
+  const clean = String(text || '').trim();
+  if (!clean) return;
+  const msg = { id: Date.now() + Math.random(), sender, text: clean, expiresAt: performance.now() + 8000 };
+  state.chatMessages.push(msg);
+  if (state.chatMessages.length > 2) {
+    state.chatMessages = state.chatMessages.slice(-2);
+  }
+  renderChatMessages();
+  if (broadcast && bc) {
+    bc.postMessage({ room:state.room, type:'chat', id:state.player.id, sender, text:clean });
+  }
+}
+
+function sendChatMessage(e) {
+  if (e) e.preventDefault();
+  const input = document.getElementById('chatInput');
+  if (!input) return;
+  const text = input.value.trim();
+  if (!text) return;
+  pushChatMessage(state.player.name, text, true);
+  input.value = '';
+  input.blur();
+  canvas.focus();
+}
 
 function isAdrianStaff() {
   return state.player && state.player.id === 'adrian';
@@ -1099,8 +1186,9 @@ if (bc) {
     if (d.type === 'death') { respawnBoth(`💀 ${d.name} murió... ¡Ambos reaparecen en el patio!`); return; }
     if (d.type === 'bounty_sync') { state.bounty = Math.max(state.bounty, d.bounty || 0); updateHUD(); return; }
     if (d.type === 'buster_sync') { state.busterCall = !!d.active; showToast(d.active ? '💣 ¡Buster Call sincronizado!' : '💣 Buster Call detenido'); return; }
+    if (d.type === 'chat') { pushChatMessage(d.sender, d.text, false); return; }
     if (d.type === 'action') {
-      const labels = { kiss:'💋 te dio un beso', hug:'🤗 te abrazó', hit:'👊 te dio un golpe', piggyback:'🐴 se subió de caballito' };
+      const labels = { kiss:'💋 te dio un beso', hug:'🤗 te abrazó', hit:'👊 te dio un golpe' };
       showToast(`${d.name} ${labels[d.action] || ''}`);
       state.effects.push({ x:state.player.x, y:state.player.y-30, t:labels[d.action] || '❤️', life:1.4 });
       return;
@@ -2055,8 +2143,7 @@ function closePartnerMenu() { document.getElementById('partnerMenu').classList.a
 function partnerAction(action) {
   closePartnerMenu();
   const target = state.partner ? state.partner.name : (state.player.id==='adrian'?'Eduardo':'Adrián');
-  const msgs = { kiss:`💋 Besaste a ${target}`, hug:`🤗 Abrazaste a ${target}`, hit:`👊 Golpe amistoso a ${target}`, piggyback:`🐴 Caballito con ${target}` };
-  if (action === 'piggyback') state.player.riding = !state.player.riding;
+  const msgs = { kiss:`💋 Besaste a ${target}`, hug:`🤗 Abrazaste a ${target}`, hit:`👊 Golpe amistoso a ${target}` };
   showToast(msgs[action]); state.effects.push({ x:state.player.x, y:state.player.y-36, t:msgs[action], life:1.5 });
   if (bc) bc.postMessage({ room:state.room, type:'action', id:state.player.id, name:state.player.name, action });
   canvas.focus();
@@ -2402,6 +2489,11 @@ function update(dt, now) {
   state.dashCd = Math.max(0, state.dashCd - dt);
   state.roomSlashTimer = Math.max(0, state.roomSlashTimer - dt);
   state.stunTimer = Math.max(0, state.stunTimer - dt);
+  if (state.chatMessages.length) {
+    const prevLen = state.chatMessages.length;
+    state.chatMessages = state.chatMessages.filter(m => m.expiresAt > now);
+    if (state.chatMessages.length !== prevLen) renderChatMessages();
+  }
   if (state.comboTimer > 0) {
     state.comboTimer -= dt;
     if (state.comboTimer <= 0) { state.combo = 0; updateHUD(); }
