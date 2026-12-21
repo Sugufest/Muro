@@ -3035,18 +3035,28 @@ applyDamageToTargets = function(x, y, range, dmg, col) {
   const wasEnelAlive = state.scenario === 6 && state.boss && state.boss.alive;
   _origApplyDamage(x, y, range, dmg, col);
   if (wasEnelAlive && state.boss && !state.boss.alive) {
+    const cx = Math.floor(state.mapW / 2) * TILE + TILE / 2;
+    const cy = Math.floor(state.mapH / 2) * TILE + TILE / 2;
     state.player.hp = Math.max(1, state.player.hp);
-    if (state.partner) state.partner.hidden = false;
-    if (!state.chests.some(c => c.id === 'ENEL_MIRROR_CHEST')) {
-      state.chests.push({
-        id: 'ENEL_MIRROR_CHEST',
-        x: (state.mapW * TILE) * 0.5,
-        y: (state.mapH * TILE) * 0.55,
-        opened: false,
-        gold: true,
-        mirrorPiece: true
-      });
+    state.player.x = cx - 36;
+    state.player.y = cy + 48;
+    if (state.partner) {
+      state.partner.hidden = false;
+      state.partner.x = cx + 36;
+      state.partner.y = cy + 48;
+      state.partner.targetX = cx + 36;
+      state.partner.targetY = cy + 48;
     }
+    state.chests = state.chests.filter(c => c.id !== 'ENEL_MIRROR_CHEST');
+    state.chests.push({
+      id: 'ENEL_MIRROR_CHEST',
+      x: cx,
+      y: cy - 12,
+      opened: false,
+      gold: true,
+      mirrorPiece: true
+    });
+    shake = 0;
     updateHUD();
   }
 };
