@@ -3032,52 +3032,5 @@ function draw() {
 }
 requestAnimationFrame(loop);
 
-  <script>
-(function () {
-  const origDraw = window.draw || window.render;
-  function ensureBossChestAndPlayers() {
-    const st = window.state;
-    if (!st) return;
-    const isEnelRoom = String(st.scenarioName || st.roomTitle || st.zone || '').toLowerCase().includes('enel')
-      || st.scenario === 'enel' || st.isEnelGym;
-    const bossDefeated = Boolean(st.bossDefeated || st.enelDefeated || (st.boss && st.boss.hp <= 0));
-
-    if (isEnelRoom && bossDefeated) {
-      if (st.player) st.player.hidden = false;
-      if (st.partner) st.partner.hidden = false;
-      if (!st.goldChest) {
-        st.goldChest = {
-          x: (st.worldWidth || 800) * 0.5,
-          y: (st.worldHeight || 450) * 0.55,
-          opened: false,
-          reward: 'final_relic'
-        };
-      }
-    }
-  }
-
-  const origRaf = window.requestAnimationFrame.bind(window);
-  window.requestAnimationFrame = function (cb) {
-    return origRaf(function (ts) {
-      ensureBossChestAndPlayers();
-      const res = cb(ts);
-      const st = window.state;
-      const ctx = window.ctx || (st && st.ctx);
-      if (ctx && st && st.goldChest && !st.goldChest.opened) {
-        ctx.save();
-        ctx.fillStyle = '#facc15';
-        ctx.strokeStyle = '#78350f';
-        ctx.lineWidth = 3;
-        ctx.fillRect(st.goldChest.x - 18, st.goldChest.y - 14, 36, 28);
-        ctx.strokeRect(st.goldChest.x - 18, st.goldChest.y - 14, 36, 28);
-        ctx.fillStyle = '#fef08a';
-        ctx.fillRect(st.goldChest.x - 4, st.goldChest.y - 6, 8, 10);
-        ctx.restore();
-      }
-      return res;
-    });
-  };
-})();
-</script>
 </body>
 </html>
