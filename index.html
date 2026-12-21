@@ -3081,8 +3081,6 @@ applyDamageToTargets = function(x, y, range, dmg, col) {
 
   const asignadas = new Map();
   let idxFallback = 0;
-  let turnoActual = 0;
-  let ultimoSpeaker = '';
 
   const obtenerSegundaFrase = (speaker = '') => {
     const key = String(speaker).trim().toLowerCase();
@@ -3101,64 +3099,71 @@ applyDamageToTargets = function(x, y, range, dmg, col) {
     return hudTxt.includes('Paseo Colón') || Boolean(window.state?.scenario === 7 || window.state?.isFinale);
   };
 
+  // 1) Si el juego usa una función de diálogo con array de líneas, aseguramos al menos 2 líneas
   for (const fnName of ['openDialogue', 'showDialogue', 'startDialogue']) {
     if (typeof window[fnName] === 'function') {
       const orig = window[fnName];
       window[fnName] = function(speaker, lines, ...rest) {
         if (!esEscenarioFinal()) return orig.call(this, speaker, lines, ...rest);
         const segunda = obtenerSegundaFrase(speaker);
-        if (Array.isArray(lines) && lines.length >= 2) {
-          lines = [lines[0], segunda, ...lines.slice(2).map(() => segunda)];
+        if (Array.isArray(lines)) {
+          if (lines.length === 0) lines = [segunda];
+          else if (lines.length === 1) lines = [lines[0], segunda];
+          else lines = [lines[0], segunda, ...lines.slice(2)];
+        } else if (typeof lines === 'string') {
+          lines = [lines, segunda];
         }
         return orig.call(this, speaker, lines, ...rest);
       };
     }
   }
 
+  // 2) Respaldo DOM: si al hablar con un NPC solo hay 1 línea y se intenta avanzar/cerrar,
+  // interceptamos el primer avance para mostrar su segunda frase antes de ocultar el cuadro.
+  const boxEl = document.getElementById('dialogueBox');
   const textEl = document.getElementById('dialogueText');
   const speakerEl = document.getElementById('dialogueSpeaker');
-  const boxEl = document.getElementById('dialogueBox');
 
-  if (textEl) {
-    let ultimoTextoVisto = '';
-    const syncDomDialogue = () => {
-      if (!esEscenarioFinal()) return;
-      if (!boxEl || boxEl.classList.contains('hidden')) {
+  if (boxEl && textEl) {
+    let pendienteSegunda = null;
+    let ultimoSpeaker = '';
+
+    const armarSiHaceFalta = () => {
+      if (!esEscenarioFinal() || boxEl.classList.contains('hidden')) {
+        pendienteSegunda = null;
         ultimoSpeaker = '';
-        turnoActual = 0;
-        ultimoTextoVisto = '';
         return;
       }
-      const actual = (textEl.textContent || '').trim();
       const who = (speakerEl?.textContent || window.state?.dialogueSpeaker || '').trim();
-      if (!actual) return;
-
+      const actual = (textEl.textContent || '').trim();
+      if (!who || !actual) return;
       if (who !== ultimoSpeaker) {
         ultimoSpeaker = who;
-        turnoActual = 1;
-        ultimoTextoVisto = actual;
-        return;
-      }
-
-      if (actual !== ultimoTextoVisto) {
-        turnoActual += 1;
-        ultimoTextoVisto = actual;
-        if (turnoActual >= 2) {
-          const fraseNueva = obtenerSegundaFrase(who);
-          if (actual !== fraseNueva) {
-            textEl.textContent = fraseNueva;
-            ultimoTextoVisto = fraseNueva;
-          }
+        const segunda = obtenerSegundaFrase(who);
+        if (actual !== segunda) {
+          pendienteSegunda = segunda;
         }
       }
     };
 
-    new MutationObserver(syncDomDialogue).observe(textEl, {
-      childList: true,
-      characterData: true,
-      subtree: true
-    });
-    setInterval(syncDomDialogue, 120);
+    const obs = new MutationObserver(armarSiHaceFalta);
+    obs.observe(boxEl, { attributes: true, attributeFilter: ['class'] });
+    obs.observe(textEl, { childList: true, characterData: true, subtree: true });
+
+    const interceptarAvance = (e) => {
+      if (!esEscenarioFinal() || boxEl.classList.contains('hidden')) return;
+      if (!pendienteSegunda) return;
+      if (e.type === 'keydown' && e.code !== 'Space' && e.code !== 'Enter') return;
+
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      const frase = pendienteSegunda;
+      pendienteSegunda = null;
+      textEl.textContent = frase;
+    };
+
+    window.addEventListener('keydown', interceptarAvance, true);
+    boxEl.addEventListener('click', interceptarAvance, true);
   }
 })();
 requestAnimationFrame(loop);
