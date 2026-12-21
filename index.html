@@ -3127,6 +3127,88 @@ applyDamageToTargets = function(x, y, range, dmg, col) {
       subtree: true
     });
   }
+  })();
+(() => {
+  const SUAVIZADO = 0.28; // 0.15 = más suave, 0.45 = más reactivo
+  const MAX_DT = 0.05;    // evita tirones grandes tras cambiar de pestaña
+  const targets = new Map();
+
+  // 1) Clamp de delta-time si el juego expone dt o delta en update/loop
+  if (typeof window.update === 'function' && !window.__dtClamped) {
+    const _origUpdate = window.update;
+    window.update = function(dt, ...rest) {
+      const safeDt = typeof dt === 'number' && Number.isFinite(dt)
+        ? Math.min(Math.max(dt, 0), MAX_DT)
+        : dt;
+      return _origUpdate.call(this, safeDt, ...rest);
+    };
+    window.__dtClamped = true;
+  }
+
+  // 2) Interpolación de jugadores remotos / partner en state
+  const getPeers = () => {
+    const st = window.state;
+    if (!st) return [];
+    const list = [];
+    if (st.partner && typeof st.partner === 'object') list.push(st.partner);
+    if (Array.isArray(st.players)) {
+      for (const p of st.players) {
+        if (p && p !== st.player && p.id !== st.player?.id) list.push(p);
+      }
+    }
+    if (st.remotePlayers && typeof st.remotePlayers === 'object') {
+      for (const key of Object.keys(st.remotePlayers)) {
+        const p = st.remotePlayers[key];
+        if (p) list.push(p);
+      }
+    }
+    return list;
+  };
+
+  const syncSmoothPositions = () => {
+    const peers = getPeers();
+    for (let i = 0; i < peers.length; i++) {
+      const p = peers[i];
+      const key = p.id ?? p.name ?? `peer_${i}`;
+      const rx = typeof p.targetX === 'number' ? p.targetX : p.x;
+      const ry = typeof p.targetY === 'number' ? p.targetY : p.y;
+      if (typeof rx !== 'number' || typeof ry !== 'number') continue;
+
+      let cur = targets.get(key);
+      if (!cur) {
+        cur = { x: p.x ?? rx, y: p.y ?? ry };
+        targets.set(key, cur);
+      }
+
+      const dx = rx - cur.x;
+      const dy = ry - cur.y;
+      const dist = Math.hypot(dx, dy);
+
+      // Si está muy lejos (teletransporte / cambio de sala), snap directo
+      if (dist > 220) {
+        cur.x = rx;
+        cur.y = ry;
+      } else {
+        cur.x += dx * SUAVIZADO;
+        cur.y += dy * SUAVIZADO;
+      }
+
+      p.x = cur.x;
+      p.y = cur.y;
+    }
+  };
+
+  // 3) Hook ligero en el ciclo de render sin romper el loop existente
+  if (typeof window.render === 'function' && !window.__mpSmoothRender) {
+    const _origRender = window.render;
+    window.render = function(...args) {
+      syncSmoothPositions();
+      return _origRender.apply(this, args);
+    };
+    window.__mpSmoothRender = true;
+  } else if (!window.__mpSmoothInterval) {
+    window.__mpSmoothInterval = setInterval(syncSmoothPositions, 16);
+  }
 })();
 requestAnimationFrame(loop);
   
