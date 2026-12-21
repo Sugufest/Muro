@@ -3062,36 +3062,29 @@ applyDamageToTargets = function(x, y, range, dmg, col) {
 };
 (() => {
   const SEGUNDA_FRASE_POR_NPC = {
-    luffy: '¡Felices 6 meses, Adrián! Este viaje apenas empieza y yo te acompaño hasta el final.',
-    robin: 'Entre tantas historias y mares, estos 6 meses son mi página favorita.',
+    luffy: '¡Felices 6 meses, Adrián y Eduardo! Este viaje apenas empieza y yo los acompaño hasta el final.',
     zoro: 'No me perdí en el camino... llegué directo a celebrar sus 6 meses.',
-    usopp: '¡Te lo juro! Ni mil tormentas superan lo bien que se ven juntos.',
     nami: 'El mejor tesoro de Paseo Colón no es el oro, son estos 6 meses.',
+    usopp: '¡Te lo juro! Ni mil tormentas superan lo bien que se ven juntos.',
     sanji: 'Preparé este cierre con todo el cariño para celebrar sus 6 meses.',
-    cosplayer: '¡Qué gran cierre de SuguFest! Se nota muchísimo el amor en este detalle.',
+    robin: 'Entre tantas historias y mares, estos 6 meses son mi página favorita.',
     vendedor: '¡Todo listo en SuguFest! Que sigan sumando recuerdos así.',
+    cosplayer: '¡Qué gran cierre de SuguFest! Se nota muchísimo el amor en este detalle.',
     visitante: '¡Qué bonita historia! Felices 6 meses frente al mar.'
   };
 
-  const FALLBACK_SEGUNDA = [
-    'Gracias por estos 6 meses llenos de risas y aventuras.',
-    'Mereces todo el amor lindo y perfecto que existe.',
-    'En esta y en todas las realidades, felices 6 meses.'
-  ];
+  const FRASE_DEFECTO_NPC = '¡Felices 6 meses! Qué bonito cierre en SuguFest.';
 
-  const asignadas = new Map();
-  let idxFallback = 0;
+  const esEternalPose = (txt) =>
+    typeof txt === 'string' &&
+    (txt.includes('Eternal Pose') || txt.includes('Laugh Tale'));
 
   const obtenerSegundaFrase = (speaker = '') => {
     const key = String(speaker).trim().toLowerCase();
     for (const k of Object.keys(SEGUNDA_FRASE_POR_NPC)) {
       if (key.includes(k)) return SEGUNDA_FRASE_POR_NPC[k];
     }
-    if (!asignadas.has(key || '_anon')) {
-      asignadas.set(key || '_anon', FALLBACK_SEGUNDA[idxFallback % FALLBACK_SEGUNDA.length]);
-      idxFallback++;
-    }
-    return asignadas.get(key || '_anon');
+    return FRASE_DEFECTO_NPC;
   };
 
   const esEscenarioFinal = () => {
@@ -3099,71 +3092,40 @@ applyDamageToTargets = function(x, y, range, dmg, col) {
     return hudTxt.includes('Paseo Colón') || Boolean(window.state?.scenario === 7 || window.state?.isFinale);
   };
 
-  // 1) Si el juego usa una función de diálogo con array de líneas, aseguramos al menos 2 líneas
   for (const fnName of ['openDialogue', 'showDialogue', 'startDialogue']) {
     if (typeof window[fnName] === 'function') {
       const orig = window[fnName];
       window[fnName] = function(speaker, lines, ...rest) {
         if (!esEscenarioFinal()) return orig.call(this, speaker, lines, ...rest);
+
         const segunda = obtenerSegundaFrase(speaker);
-        if (Array.isArray(lines)) {
-          if (lines.length === 0) lines = [segunda];
-          else if (lines.length === 1) lines = [lines[0], segunda];
-          else lines = [lines[0], segunda, ...lines.slice(2)];
-        } else if (typeof lines === 'string') {
-          lines = [lines, segunda];
-        }
-        return orig.call(this, speaker, lines, ...rest);
+        let arr = Array.isArray(lines) ? [...lines] : (lines ? [lines] : []);
+
+        arr = arr.filter((l) => !esEternalPose(l));
+        const primera = arr[0] || '¡Qué bonito cierre en Paseo Colón!';
+        const normalizadas = [primera, segunda];
+
+        return orig.call(this, speaker, normalizadas, ...rest);
       };
     }
   }
 
-  // 2) Respaldo DOM: si al hablar con un NPC solo hay 1 línea y se intenta avanzar/cerrar,
-  // interceptamos el primer avance para mostrar su segunda frase antes de ocultar el cuadro.
-  const boxEl = document.getElementById('dialogueBox');
   const textEl = document.getElementById('dialogueText');
   const speakerEl = document.getElementById('dialogueSpeaker');
-
-  if (boxEl && textEl) {
-    let pendienteSegunda = null;
-    let ultimoSpeaker = '';
-
-    const armarSiHaceFalta = () => {
-      if (!esEscenarioFinal() || boxEl.classList.contains('hidden')) {
-        pendienteSegunda = null;
-        ultimoSpeaker = '';
-        return;
-      }
-      const who = (speakerEl?.textContent || window.state?.dialogueSpeaker || '').trim();
+  if (textEl) {
+    const limpiarDom = () => {
+      if (!esEscenarioFinal()) return;
       const actual = (textEl.textContent || '').trim();
-      if (!who || !actual) return;
-      if (who !== ultimoSpeaker) {
-        ultimoSpeaker = who;
-        const segunda = obtenerSegundaFrase(who);
-        if (actual !== segunda) {
-          pendienteSegunda = segunda;
-        }
+      if (esEternalPose(actual)) {
+        const who = (speakerEl?.textContent || window.state?.dialogueSpeaker || '').trim();
+        textEl.textContent = obtenerSegundaFrase(who);
       }
     };
-
-    const obs = new MutationObserver(armarSiHaceFalta);
-    obs.observe(boxEl, { attributes: true, attributeFilter: ['class'] });
-    obs.observe(textEl, { childList: true, characterData: true, subtree: true });
-
-    const interceptarAvance = (e) => {
-      if (!esEscenarioFinal() || boxEl.classList.contains('hidden')) return;
-      if (!pendienteSegunda) return;
-      if (e.type === 'keydown' && e.code !== 'Space' && e.code !== 'Enter') return;
-
-      e.preventDefault();
-      e.stopImmediatePropagation();
-      const frase = pendienteSegunda;
-      pendienteSegunda = null;
-      textEl.textContent = frase;
-    };
-
-    window.addEventListener('keydown', interceptarAvance, true);
-    boxEl.addEventListener('click', interceptarAvance, true);
+    new MutationObserver(limpiarDom).observe(textEl, {
+      childList: true,
+      characterData: true,
+      subtree: true
+    });
   }
 })();
 requestAnimationFrame(loop);
