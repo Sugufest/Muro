@@ -3060,6 +3060,71 @@ applyDamageToTargets = function(x, y, range, dmg, col) {
     updateHUD();
   }
 };
+
+  (() => {
+  const DIALOGOS_FINALES = {
+    luffy: '¡Felices 6 meses, Adrián! Este viaje apenas empieza y yo te acompaño hasta el final.',
+    robin: 'Entre tantas historias y mares, estos 6 meses son mi página favorita.',
+    zoro: 'No me perdí en el camino... llegué directo a celebrar sus 6 meses.',
+    usopp: '¡Te lo juro! Ni mil tormentas superan lo bien que se ven juntos.',
+    nami: 'El mejor tesoro de Paseo Colón no es el oro, son estos 6 meses.',
+    vendedor: '¡Todo listo en SuguFest! Que sigan sumando recuerdos así.',
+    visitante: '¡Qué bonita historia! Felices 6 meses frente al mar.'
+  };
+
+  const FALLBACK_NPC = [
+    'Gracias por estos 6 meses llenos de risas y aventuras.',
+    'Mereces todo el amor lindo y perfecto que existe.',
+    'En esta y en todas las realidades, felices 6 meses.'
+  ];
+
+  let idxFallback = 0;
+  const esFraseVieja = (txt) =>
+    typeof txt === 'string' &&
+    (txt.includes('Eternal Pose') || txt.includes('Laugh Tale'));
+
+  const elegirFrase = (speaker = '') => {
+    const key = String(speaker).toLowerCase();
+    for (const k of Object.keys(DIALOGOS_FINALES)) {
+      if (key.includes(k)) return DIALOGOS_FINALES[k];
+    }
+    const msg = FALLBACK_NPC[idxFallback % FALLBACK_NPC.length];
+    idxFallback++;
+    return msg;
+  };
+
+  for (const fnName of ['openDialogue', 'showDialogue', 'startDialogue']) {
+    if (typeof window[fnName] === 'function') {
+      const orig = window[fnName];
+      window[fnName] = function(speaker, lines, ...rest) {
+        const frase = elegirFrase(speaker);
+        if (Array.isArray(lines)) {
+          lines = lines.map((l) => (esFraseVieja(l) ? frase : l));
+        } else if (esFraseVieja(lines)) {
+          lines = frase;
+        }
+        return orig.call(this, speaker, lines, ...rest);
+      };
+    }
+  }
+
+  const textEl = document.getElementById('dialogueText');
+  const speakerEl = document.getElementById('dialogueSpeaker');
+  if (textEl) {
+    const syncDomDialogue = () => {
+      if (esFraseVieja(textEl.textContent)) {
+        const who = speakerEl?.textContent || window.state?.dialogueSpeaker || '';
+        textEl.textContent = elegirFrase(who);
+      }
+    };
+    new MutationObserver(syncDomDialogue).observe(textEl, {
+      childList: true,
+      characterData: true,
+      subtree: true
+    });
+    setInterval(syncDomDialogue, 120);
+  }
+})();
 requestAnimationFrame(loop);
   
 </script>
